@@ -19,14 +19,26 @@ const mock=`(()=>{
  collection_source_rows:[{id:1,import_id:'verify',source:'qbo',case_key:key,customer_name:'Example Customer',normalized_customer:'EXAMPLE CUSTOMER',invoice_number:'100',transaction_type:'invoice',transaction_date:'2026-01-01',original_amount:50,open_balance:0,raw:{balance_present:true,ar_paid:'Paid'}},{id:2,import_id:'quest',source:'glassquest',case_key:legacy,customer_name:'GlassQuest · customer not provided',normalized_customer:'GLASSQUEST CUSTOMER NOT PROVIDED',invoice_number:'INV101',transaction_type:'invoice',transaction_date:'2020-01-01',original_amount:25,open_balance:25,raw:{balance_present:true,customer_missing:true}}],
  collection_actions:[{id:1,case_id:'case1',action_type:'note',note:'Call accounts payable; reference CHECK-101.',details:{contact_person:'Example AP'},recorded_by:uid,created_at:'2026-11-18T13:00:00Z'}],
  collection_account_notes:[{id:1,customer_name:'Example Customer',normalized_customer:'EXAMPLE CUSTOMER',category:'instructions',subject:'AP instructions',note:'Email statements to the verified AP contact.',recorded_by:uid,created_at:'2026-11-18T14:00:00Z'}],
+ gp_report_batches:[{id:'fixture-batch',label:'December report',as_of:'2026-12-02'}],
+ gp_report_queue:[{id:701,batch_id:'fixture-batch',section:'ar',priority:1,customer:'Example Customer',doc:'100',finding:'QBO zero; Quest positive',balance:50,qbo_balance:0,outcome:'pending',revision:0,payment_candidate:true}],
+ gp_report_decisions:[],
  outstanding_quotes:[{quote_number:101,customer_name:'Example Customer',quote_date:'11/01/2026',status:'open',total:50,module:'Auto',parts:[],original_csr:'Fixture Admin',call_data:{}}],quote_competitors:[],quote_customer_exemptions:[]};
  function from(table){let filters=[],offset=0,end=499,insert=null;
-  const q={select(){return q;},order(){return q;},limit(n){end=n-1;return q;},range(a,b){offset=a;end=b;return q;},eq(k,v){filters.push(r=>r[k]===v);return q;},neq(k,v){filters.push(r=>r[k]!==v);return q;},in(k,vs){filters.push(r=>vs.includes(r[k]));return q;},lt(k,v){filters.push(r=>r[k]<v);return q;},gte(){return q;},lte(){return q;},gt(){return q;},insert(v){insert=v;return q;},upsert(v){insert=v;return q;},update(){return q;},
+  const q={select(){return q;},order(){return q;},limit(n){end=n-1;return q;},range(a,b){offset=a;end=b;return q;},eq(k,v){filters.push(r=>r[k]===v);return q;},neq(k,v){filters.push(r=>r[k]!==v);return q;},in(k,vs){filters.push(r=>vs.includes(r[k]));return q;},lt(k,v){filters.push(r=>r[k]<v);return q;},gte(){return q;},lte(k,v){filters.push(r=>r[k]<=v);return q;},gt(){return q;},insert(v){insert=v;return q;},upsert(v){insert=v;return q;},update(){return q;},
    maybeSingle(){return Promise.resolve(result(true));},single(){return q.maybeSingle();},then(ok,no){return Promise.resolve(result(false)).then(ok,no);}};
-  function result(single){if(table==='outstanding_quotes'&&window.__failQuotes)return{data:null,error:{message:'Synthetic connection failure'}};if(insert){window.__tables[table]??=[];window.__tables[table].push(...insert);insert=null;}const rows=(window.__tables[table]||[]).filter(r=>filters.every(f=>f(r))).slice(offset,end+1);return{data:single?(rows[0]||null):rows,error:null};}return q;
+  function result(single){if(table==='outstanding_quotes'&&window.__failQuotes)return{data:null,error:{message:'Synthetic connection failure'}};if(insert){window.__tables[table]??=[];window.__tables[table].push(...insert);insert=null;}const rows=(window.__tables[table]||[]).filter(r=>filters.every(f=>f(r))).slice(offset,end+1);return{data:single?(rows[0]||null):rows,count:rows.length,error:null};}return q;
  }
  const channel={on(){return channel;},subscribe(){return channel;}};
  const client={from,channel:()=>channel,removeChannel:async()=>null,auth:{getUser:async()=>({data:{user:{id:uid,email:profile.auth_email}}}),getSession:async()=>({data:{session:{user:{id:uid},access_token:'fixture'}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signOut:async()=>({})},rpc:async(name,args)=>{window.__rpc.push({name,args});
+  if(name==='gp_callback_board_matches'){
+   const candidates=[{document:'INV100',invoice_date:'2026-11-10',difference:0,invoice_total:50,report_sources:'QBO'}];
+   return {data:args.p_quotes.includes(101)?[{quote_number:101,candidates}]:[],error:null};
+  }
+  if(name==='gp_settle_report_payment'){
+   const r=window.__tables.gp_report_queue[0];r.revision++;r.outcome='verified';r.paid_case_id='case1';
+   window.__tables.collection_cases[0].status='reconciled';
+   return {data:'case1',error:null};
+  }
   if(name==='gp_collections_clear_verified'){const c=window.__tables.collection_cases.find(c=>c.id===args.p_case_id);c.status='reconciled';c.cleared_at='2026-11-18T15:00:00Z';return{data:null,error:null};}
   if(name==='gp_collections_begin_snapshot')return{data:'staging',error:null};
   if(name==='gp_collections_commit_snapshot')return{data:{rows:1,historical_only:false},error:null};
@@ -50,6 +62,15 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await reportLink.click();
  await page.locator('#collectionReportReview').getByRole('heading', {name:'Report review'}).waitFor();
  assert.equal(new URL(page.url()).hash, '#reports');
+ const review=page.locator('#collectionReportReview');
+ await review.getByText('1 unreviewed · 0 confirmed',{exact:false}).waitFor();
+ await review.getByRole('button',{name:'100',exact:true}).click();
+ await review.locator('form select').first().selectOption('paid');
+ await review.getByLabel('Evidence or reason').fill('Checked receipt in QuickBooks');
+ const beforeCases=Number(await page.locator('#metricCases').innerText());
+ await review.getByRole('button',{name:'Save decision'}).click();
+ await review.getByText('0 unreviewed · 1 confirmed',{exact:false}).waitFor();
+ await page.waitForFunction(previous=>Number(document.querySelector('#metricCases').textContent)===previous-1,beforeCases);
  await page.reload();
  await page.locator('#collectionReportReview').getByRole('heading', {name:'Report review'}).waitFor();
  await page.getByRole('link', {name:'Collection Queue', exact:true}).click();
@@ -79,6 +100,11 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await page.evaluate(()=>{window.__failQuotes=true;});await page.locator('#csvUploadModal button').first().click();await page.locator('#refreshQuotesButton').click();await page.locator('#quoteSyncStatus').filter({hasText:'Refresh failed'}).waitFor();assert.equal(await page.locator('#quoteTableBody tr').count(),2,'load error retains previously fetched quotes');
  await page.evaluate(()=>{window.__failQuotes=false;window.__tables.outstanding_quotes.push({quote_number:103,customer_name:'Another Customer',status:'open',parts:[],module:'Auto',total:20});document.dispatchEvent(new Event('visibilitychange'));});await page.locator('#quoteSyncStatus').filter({hasText:'3 records loaded'}).waitFor();assert.equal(await page.locator('#quoteTableBody tr').count(),3,'returning to the tab reads new quotes without Realtime');
  await page.setViewportSize({width:1440,height:1050});
+ await page.locator('#boardInvoiceFilter').selectOption('exact');
+ await page.locator('#quoteTableBody').getByText('Possible invoice match · exact total').waitFor();
+ assert.equal(await page.locator('#quoteTableBody tr').count(),1);
+ await page.locator('#boardInvoiceFilter').selectOption('near');
+ await page.locator('#quoteTableBody').getByText('No quotes match your current filter criteria.').waitFor();
  const matchLink = page.getByRole('link', {name:'Job Match Review', exact:true});
  assert.equal(await matchLink.getAttribute('href'), 'quotes.html#matches');
  await matchLink.click();

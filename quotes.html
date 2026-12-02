@@ -157,7 +157,7 @@
 <link rel="manifest" href="glasspro.webmanifest?v=2">
 <script src="gp-push.js?v=1" defer></script>
 <link rel="stylesheet" href="report-review.css?v=20261202a">
-<script src="report-review.js?v=20261202a" defer></script>
+<script src="report-review.js?v=20261202payments" defer></script>
 </head>
 <body class="min-h-screen flex flex-col gp-app">
 
@@ -311,6 +311,14 @@
             <option value="MANAGER">Manager close requested</option>
             <option value="ALL">All Quotes (Including Admin Review & Closed)</option>
           </select>
+          <label class="text-xs font-semibold">Invoice match
+            <select id="boardInvoiceFilter" onchange="renderBoardTable()" class="bg-slate-50 border border-slate-300 rounded-lg px-3 py-2">
+              <option value="all">All quotes</option>
+              <option value="possible">Possible invoice matches</option>
+              <option value="exact">Exact total</option>
+              <option value="near">Similar total</option>
+            </select>
+          </label>
         </div>
 
         <div class="relative flex-1 max-w-md">
@@ -1023,6 +1031,29 @@
     let competitorsState = [];
     let quoteRealtimeChannel = null;
     let quoteRefreshPromise = null, quoteImportBusy = false;
+    let invoiceMatchMap=new Map(), invoiceCheckState='loading', invoiceCheckToken=0, invoiceCheckTimer;
+    function scheduleInvoiceCheck() {
+      const token=++invoiceCheckToken;
+      clearTimeout(invoiceCheckTimer);
+      invoiceCheckTimer=setTimeout(async()=>{
+        if(token!==invoiceCheckToken)return;
+        const numbers=quotesState.map(q=>q.quote_number);
+        const results=new Map();
+        try{
+          for(let start=0;start<numbers.length;start+=100){
+            const response=await supabaseClient.rpc('gp_callback_board_matches',{p_quotes:numbers.slice(start,start+100)});
+            if(token!==invoiceCheckToken)return;
+            if(response.error)throw response.error;
+            for(const row of response.data||[])results.set(String(row.quote_number),row.candidates);
+          }
+          invoiceMatchMap=results;invoiceCheckState='ready';
+        }catch{
+          if(token!==invoiceCheckToken)return;
+          invoiceMatchMap.clear();invoiceCheckState='error';
+        }
+        renderBoardTable();
+      },150);
+    }
 
     function buildCsrStamp(employeeName) {
       const parts = String(employeeName || "").trim().split(/\s+/).filter(Boolean);
@@ -1185,6 +1216,7 @@
             const idx=quotesState.findIndex(q=>Number(q.quote_number)===Number(row.quote_number));
             if(payload.eventType==="DELETE"){if(idx>=0)quotesState.splice(idx,1);}
             else{const mapped=quoteFromCloudRow(row);if(idx>=0)quotesState[idx]=mapped;else quotesState.unshift(mapped);}
+            invoiceMatchMap.delete(String(row.quote_number));scheduleInvoiceCheck();
             refreshAllViews();
           })
           .on("postgres_changes",{event:"*",schema:"public",table:"quote_competitors"},payload=>{
@@ -1253,6 +1285,7 @@
         extraFilters.forEach(id => { document.getElementById(id).value = id === "callbackSort" ? "priority" : ""; });
         document.getElementById("boardCsrFilter").value = "ALL";
         document.getElementById("boardStatusFilter").value = "ACTIVE";
+        document.getElementById("boardInvoiceFilter").value = "all";
         document.getElementById("boardSearchInput").value = "";
         setModuleFilter("ALL");
       };
@@ -1353,7 +1386,15 @@
 
     function switchTab(tabId, reportDoc) {
       if(tabId==='matches' && activePortalUser) {
-        const review=window.GPReportReview.mount(document.getElementById('quoteReportReview'),supabaseClient,true);
+        const review=window.GPReportReview.mount(document.getElementById('quoteReportReview'),supabaseClient,true,{
+          collections:activePortalUser.perm_admin||activePortalUser.perm_collections,
+          callbackFor(r){
+            if(r.origin!=='Mainstreet quote')return null;
+            const q=quotesState.find(q=>String(q.quote_number)===r.doc && q.customer_name.trim().toUpperCase()===r.customer.trim().toUpperCase()&&
+              GP_CALLBACKS.dateOnly(q.quote_date)===r.doc_date&&Number(q.total)===Number(r.original));
+            return q?()=>openCallbackModal(q.quote_number):null;
+          }
+        });
         if(reportDoc)review.searchDoc(reportDoc);else review.load();
       }
       if (tabId === "admin-review" && !activePortalUser?.perm_admin) return;
@@ -1404,18 +1445,33 @@
         search:field("boardSearchInput"), sort:field("callbackSort"), due:field("callbackDue"),
         contact:field("callbackChannel"), from:field("callbackFrom"), to:field("callbackThrough"), min:field("callbackMinimum")
       }, todayStr);
-      const filtered = ranked.map(row => row.quote);
+      const matchFilter=field('boardInvoiceFilter');
+      const matchesFor=q=>invoiceMatchMap.get(String(q.quote_number))||[];
+      const filtered = ranked.map(row => row.quote).filter(q=>{
+        if(matchFilter==='all')return true;
+        const candidates=matchesFor(q);
+        if(matchFilter==='possible')return candidates.length>0;
+        return candidates.some(r=>matchFilter==='exact'?Number(r.difference)===0:Number(r.difference)>0);
+      });
       const reasonFor = new Map(ranked.map(row => [row.quote.quote_number,row.reason]));
       document.getElementById("callbackFilterCount").textContent = `${filtered.length} of ${quotesState.length} quotes · Priority uses due date, contact attempts and contact details.`;
+      const matchingStatus=invoiceCheckState==='error'?'Invoice check unavailable. Use Refresh quotes to retry.':
+        invoiceCheckState==='loading'?'Checking invoice reports…':
+        'Invoice matches use the same customer and a 30-day window. Similar totals are within 2% and $10.';
+      document.getElementById('callbackFilterCount').append(' '+matchingStatus);
 
       if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" class="py-10 text-center text-slate-500 font-bold">No quotes match your current filter criteria.</td></tr>`;
+        const empty=matchFilter!=='all'&&invoiceCheckState!=='ready'?matchingStatus:'No quotes match your current filter criteria.';
+        tbody.innerHTML = `<tr><td colspan="8" class="py-10 text-center text-slate-500 font-bold">${GP.escapeHtml(empty)}</td></tr>`;
         return;
       }
 
       tbody.innerHTML = filtered.map(q => {
         const isZeroTotal = !q.total || Number(q.total) === 0;
         const partSummary = getPrimaryPartSummary(q);
+        const candidates=matchesFor(q);
+        const invoiceFlag=candidates.length ? '<div class="gp-operations-note">Possible invoice match · '+
+          (candidates.some(r=>Number(r.difference)===0)?'exact total':'similar total')+'</div>' : '';
         const isDueToday = q.status === "follow_up" && GP_CALLBACKS.dateOnly(q.call_data?.expected_answer_date) && GP_CALLBACKS.dateOnly(q.call_data.expected_answer_date) <= todayStr;
 
         let statusBadge = "";
@@ -1461,7 +1517,7 @@
                 : `<div class="font-extrabold text-slate-900 text-sm">${formatCurrency(q.total)}</div><div class="text-[10px] text-slate-400">Tax: ${formatCurrency(q.tax)}</div>`
               }
             </td>
-            <td class="py-3.5 px-4 text-center whitespace-nowrap">${statusBadge}${reasonFor.get(q.quote_number) ? `<div class="gp-operations-note">${reasonFor.get(q.quote_number)}</div>` : ""}</td>
+            <td class="py-3.5 px-4 text-center whitespace-nowrap">${statusBadge}${invoiceFlag}${reasonFor.get(q.quote_number) ? `<div class="gp-operations-note">${reasonFor.get(q.quote_number)}</div>` : ""}</td>
             <td class="py-3.5 px-4 text-right whitespace-nowrap">
               <button class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 group-hover:bg-glasspro-red text-white text-xs font-bold transition">
                 <span>Call / Review</span>
@@ -1479,7 +1535,21 @@
       const quote = quotesState.find(q => q.quote_number === Number(quoteNumber));
       if (!quote) return;
       activeModalQuoteNumber = quote.quote_number;
-      window.GPReportReview.currentInvoices(document.getElementById('callbackCurrentInvoices'),supabaseClient,quote.quote_number);
+      const matchNode=document.getElementById('callbackCurrentInvoices');
+      if(quote.call_data?.invoice_match&&quote.status==='acquired'){
+        window.GPReportReview.currentInvoices(matchNode,supabaseClient,quote.quote_number,null,quote.call_data.invoice_match);
+      }else{
+        window.GPReportReview.currentInvoices(matchNode,supabaseClient,quote.quote_number,
+          ['open','follow_up'].includes(quote.status)?async invoice=>{
+            if(Number(activeModalQuoteNumber)!==Number(quote.quote_number))return;
+            if(!confirm('Confirm invoice '+invoice.document+' for quote #'+quote.quote_number+' and remove this job from active callbacks?'))return;
+            const res=await supabaseClient.rpc('gp_acquire_invoiced_quote',{p_quote:quote.quote_number,p_document:invoice.document,p_day:invoice.invoice_date,p_total:invoice.invoice_total});
+            if(res.error){showToast(res.error.message,'warning');return;}
+            if(Number(activeModalQuoteNumber)===Number(quote.quote_number))closeCallbackModal();
+            const refreshed=await refreshQuoteRecords();
+            showToast(refreshed?'Invoice linked. Job removed from active callbacks.':'Invoice linked. Refresh quotes to update this board.',refreshed?'success':'warning');
+          }:null);
+      }
       window.GPReportReview.preview(document.getElementById('callbackReportFinding'),supabaseClient,true,quote.quote_number,quote.customer_name);
       document.getElementById('callbackReportLink').onclick = () => {
         closeCallbackModal();
@@ -2258,7 +2328,7 @@
         try{
           if(!isCloudConnected)throw Error('Supabase is unavailable');
           const rows=await GP.fetchAllRows(supabaseClient.from('outstanding_quotes').select('*').order('quote_number',{ascending:false}));
-          quotesState=rows.map(quoteFromCloudRow);refreshAllViews();status.textContent=`${rows.length.toLocaleString()} records loaded · refreshed ${new Date().toLocaleTimeString()} · refreshes while this tab is visible`;
+          quotesState=rows.map(quoteFromCloudRow);scheduleInvoiceCheck();refreshAllViews();status.textContent=`${rows.length.toLocaleString()} records loaded · refreshed ${new Date().toLocaleTimeString()} · refreshes while this tab is visible`;
           if(notify)showToast('Quote records refreshed.','success');return true;
         }catch(e){status.textContent='Refresh failed: '+(e.message||'connection error')+'. Previously loaded records are retained.';if(notify)showToast(status.textContent,'warning');return false;}
         finally{document.getElementById('refreshQuotesButton').disabled=false;}

@@ -156,3 +156,5 @@ select public.gp_collections_reconcile_now();
 select pg_temp.check_that((select status='open' from public.collection_cases where invoice_number='404'),'old evidence cannot undo a later collector reopening');
 reset role;
 select 'PASS: customer identities, unified history, RLS, verified contacts, audited archival safeguards and positive-balance reopening';
+
+\ir report-payments.sql
