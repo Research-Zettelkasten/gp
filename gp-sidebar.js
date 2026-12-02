@@ -12,11 +12,13 @@
       ['timeLivePane','Live Punch Clock','timeSubBtnLive']]},
     navLinkQuotes:{path:'quotes.html',views:[
       ['board','Active Call-Back Board','tab-btn-board'],
+      ['matches','Job Match Review','tab-btn-matches'],
       ['admin-review','Admin Review & Alerts','tab-btn-admin-review'],
       ['competitors','Competitor Manager','tab-btn-competitors']]},
     navLinkCollections:{path:'collections.html',views:[
       ['queue','Collection Queue','col-tab:queue'],
       ['reconcile','Source Reconciliation','col-tab:reconcile'],
+      ['reports','Report Review','col-tab:reports'],
       ['closeout','End-of-Day Closeout','col-tab:closeout'],
       ['imports','Import Center','col-tab:imports'],
       ['notes','Notes Registry','col-tab:notes']]},
