@@ -156,6 +156,8 @@
 <link rel="apple-touch-icon" sizes="180x180" href="icons/glasspro-180.png?v=2">
 <link rel="manifest" href="glasspro.webmanifest?v=2">
 <script src="gp-push.js?v=1" defer></script>
+<link rel="stylesheet" href="report-review.css?v=20261202a">
+<script src="report-review.js?v=20261202a" defer></script>
 </head>
 <body class="min-h-screen flex flex-col gp-app">
 
@@ -217,6 +219,7 @@
         <span id="badge-admin-count" class="ml-1 px-2 py-0.5 rounded-full text-[11px] font-mono bg-amber-500 text-slate-950 font-extrabold">0</span>
       </button>
 
+      <button type="button" onclick="switchTab('matches')" id="tab-btn-matches" class="flex-1 min-w-[160px] px-4 py-2.5 rounded-lg text-slate-700 font-bold text-xs uppercase">Job match review</button>
       <button onclick="switchTab('competitors')" id="tab-btn-competitors" class="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-slate-700 hover:text-slate-950 font-bold text-xs uppercase tracking-wider transition cursor-pointer">
         <i data-lucide="building-2" class="w-4 h-4 text-indigo-600"></i>
         <span>Competitor Manager & Dedup Guard</span>
@@ -435,6 +438,7 @@
     <!-- =================================================================== -->
     <!-- TAB 3: COMPETITOR MANAGER & CSV DEDUPLICATION GUARD                 -->
     <!-- =================================================================== -->
+    <section id="tab-panel-matches" class="hidden" aria-label="Job match review"><div id="quoteReportReview"></div></section>
     <section id="tab-panel-competitors" class="hidden space-y-6">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
@@ -586,6 +590,8 @@
             <div class="border-2 border-glasspro-red bg-red-50/70 px-4 py-2 rounded-xl text-right">
               <div class="text-[10px] font-bold uppercase tracking-widest text-red-700">Quote #</div>
               <div id="modalQuoteNumber" class="text-xl font-mono font-black text-slate-900"></div>
+              <p id="callbackReportFinding" aria-live="polite" class="text-sm font-bold"></p>
+              <button type="button" id="callbackReportLink" class="text-sm font-bold underline">Check job matches for this quote</button>
             </div>
 
             <button onclick="handleVoicemailQuickAction()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-bold transition cursor-pointer">
@@ -1344,9 +1350,13 @@
       document.getElementById("uploadModalRegistryCount").textContent = quotesState.length;
     }
 
-    function switchTab(tabId) {
+    function switchTab(tabId, reportDoc) {
+      if(tabId==='matches' && activePortalUser) {
+        const review=window.GPReportReview.mount(document.getElementById('quoteReportReview'),supabaseClient,true);
+        if(reportDoc)review.searchDoc(reportDoc);else review.load();
+      }
       if (tabId === "admin-review" && !activePortalUser?.perm_admin) return;
-      const tabs = ["board", "admin-review", "competitors"];
+      const tabs = ["board", "admin-review", "competitors", "matches"];
       tabs.forEach(t => {
         const panel = document.getElementById(`tab-panel-${t}`);
         const btn = document.getElementById(`tab-btn-${t}`);
@@ -1468,6 +1478,11 @@
       const quote = quotesState.find(q => q.quote_number === Number(quoteNumber));
       if (!quote) return;
       activeModalQuoteNumber = quote.quote_number;
+      window.GPReportReview.preview(document.getElementById('callbackReportFinding'),supabaseClient,true,quote.quote_number,quote.customer_name);
+      document.getElementById('callbackReportLink').onclick = () => {
+        closeCallbackModal();
+        switchTab('matches',String(quote.quote_number));
+      };
       let customerLink=document.getElementById("quoteCustomerProfileLink");if(!customerLink){customerLink=document.createElement("a");customerLink.id="quoteCustomerProfileLink";customerLink.style.cssText="display:inline-block;font-size:12px;font-weight:700;margin-top:10px;color:#93c5fd";document.getElementById("modalQuoteNumber").parentElement.append(customerLink);}customerLink.hidden=!quote.customer_id;customerLink.href=quote.customer_id?"customers.html?customer="+encodeURIComponent(quote.customer_id):"customers.html";customerLink.textContent="Open customer profile & unified notes";
 
       document.getElementById("modalCustomerName").textContent = quote.customer_name;
