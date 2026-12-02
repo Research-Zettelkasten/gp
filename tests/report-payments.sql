@@ -21,7 +21,7 @@ select public.gp_collections_begin_snapshot('glassquest','baseline.xlsx','2026-1
 insert into public.collection_source_rows(import_id,source,external_key,case_key,customer_name,normalized_customer,invoice_number,transaction_type,transaction_date,original_amount,open_balance,raw)
  values(:'old','glassquest','g710','GQ|INV710','Unidentified legacy account','UNIDENTIFIED','INV710','invoice','2026-11-27',100,100,'{"balance_present":true,"customer_missing":true}');
 insert into public.collection_source_rows(import_id,source,external_key,case_key,customer_name,normalized_customer,invoice_number,transaction_type,transaction_date,original_amount,open_balance,raw)
- select :'old','glassquest',doc,'GQ|'||doc,'Unnamed','UNNAMED',doc,'invoice','2026-11-01',100,75,'{"customer_missing":true}' from (values('INV901'),('INV902'),('INV903'),('INV904')) s(doc);
+ select :'old','glassquest',doc,'GQ|'||doc,'Unnamed','UNNAMED',doc,'invoice','2026-11-01',100,75,'{"customer_missing":true,"balance_present":true}' from (values('INV901'),('INV902'),('INV903'),('INV904')) s(doc);
 select public.gp_collections_commit_snapshot(:'old');
 insert into public.gp_report_batches(as_of,label,published_at) values('2026-11-28','First fixture',now()-interval '1 hour') returning id as batch \gset
 insert into public.gp_report_review_items(batch_id,section,source_key,origin,doc,customer,doc_date,original,balance,qbo_balance,finding,priority)
