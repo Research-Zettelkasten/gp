@@ -24,6 +24,8 @@
 <link rel="apple-touch-icon" sizes="180x180" href="icons/glasspro-180.png?v=2">
 <link rel="manifest" href="glasspro.webmanifest?v=2">
 <script src="gp-push.js?v=1" defer></script>
+<link rel="stylesheet" href="report-review.css?v=20261202a">
+<script src="report-review.js?v=20261202a" defer></script>
 </head>
 <body class="gp-app gp-collections">
   <header class="gp-exec-header collection-header">
@@ -56,6 +58,7 @@
     <div class="col-tab-bar" role="tablist" aria-label="Collections workspace">
       <button type="button" class="col-tab active" data-tab="queue" role="tab" aria-selected="true">Collection queue</button>
       <button type="button" class="col-tab" data-tab="reconcile" role="tab" aria-selected="false">Source reconciliation</button>
+      <button type="button" class="col-tab" data-tab="reports" role="tab" aria-selected="false">Report review</button>
       <button type="button" class="col-tab" data-tab="closeout" role="tab" aria-selected="false">End-of-day closeout</button>
       <button type="button" class="col-tab" data-tab="imports" role="tab" aria-selected="false">Import center</button>
       <button type="button" class="col-tab" data-tab="notes" role="tab" aria-selected="false">Notes registry</button>
@@ -75,6 +78,7 @@
       <div class="col-panel"><h4>Possible invoice-number matches with different customer names</h4><p class="col-secondary">These records are intentionally NOT merged. Only reconcile after checking the invoice and customer identity manually.</p><div class="col-table-wrap"><table><thead><tr><th>Invoice</th><th>Mainstreet customer</th><th>QBO customer</th><th>Review</th></tr></thead><tbody id="possibleMatchesTable"></tbody></table></div></div>
       <div class="col-panel"><h4>Negative QBO balances: payments, credit memos and adjustments</h4><p class="col-secondary">A negative open balance may be an unapplied credit or valid accounting entry. Verify how it is applied before contacting customers or correcting records.</p><div class="col-table-wrap"><table><thead><tr><th>Customer</th><th>Transaction</th><th>Reference</th><th>Open credit</th></tr></thead><tbody id="creditsTable"></tbody></table></div></div>
     </section>
+    <section class="col-section hidden" data-pane="reports" aria-label="Report review"><div id="collectionReportReview"></div></section>
     <section class="col-section hidden" data-pane="closeout">
       <div class="col-section-title"><div><h3>Daily collections closeout</h3><p>Today's resolutions, what was confirmed, and exactly what remains to fix in Mainstreet and QBO.</p></div><div class="col-inline-actions"><label class="col-small-label">Report date<input type="date" id="closeoutDate"></label><button class="gp-col-button gp-col-button-primary" type="button" id="exportCloseout">Export daily CSV</button><button class="gp-col-button gp-col-button-quiet" type="button" id="printCloseout">Print</button></div></div>
       <div class="col-summary-strip" id="closeoutSummary"></div><div class="col-panel"><h4>Accounting corrections still needed</h4><div id="pendingList"></div></div>
@@ -94,7 +98,7 @@
   <div id="caseOverlay" class="col-overlay hidden" role="presentation">
     <section class="col-case-dialog" role="dialog" aria-modal="true" aria-labelledby="caseTitle">
       <div class="col-dialog-head"><div><span class="col-kicker">COLLECTION RECORD</span><h3 id="caseTitle">Customer</h3><p id="caseSubtitle"></p></div><button type="button" id="closeCase" class="col-close" aria-label="Close case">×</button></div>
-      <div class="col-dialog-body"><div id="caseMessage" class="col-message" role="alert"></div><div class="col-panel" id="caseIntelligence"></div><div class="col-case-facts" id="caseFacts"></div>
+      <div class="col-dialog-body"><div id="caseMessage" class="col-message" role="alert"></div><div class="col-panel" id="caseIntelligence"></div><div id="caseReportLinks"></div><div class="col-case-facts" id="caseFacts"></div>
         <form id="legacyLinkForm" class="hidden"><h4>Match this GlassQuest invoice</h4><p class="col-secondary">Check the invoice/customer in your source system. A matching number is a suggestion only. This saves an audited link and retains the original record.</p><label>Existing customer invoice<select id="legacyTarget"><option value="">Create a case for a verified customer below</option></select></label><label>Verified customer name (when creating a case)<input id="legacyCustomer" maxlength="250"></label><label>How was identity verified?<textarea id="legacyLinkNote" maxlength="8000" required rows="3"></textarea></label><button type="submit" class="gp-col-button gp-col-button-primary">Save verified customer link</button></form>
         <form id="clearVerifiedForm" class="hidden"><h4>Clear this verified item</h4><p class="col-secondary">The newest invoice evidence shows zero remaining QBO balance. Clearing archives the case and preserves all notes and source records. Confirm whether this was a payment, credit or write-off in your note.</p><label>Verification / resolution note<textarea id="clearVerifiedNote" required minlength="4" maxlength="8000" rows="3"></textarea></label><button type="submit" class="gp-col-button gp-col-button-primary">Archive verified settlement</button></form>
         <div class="col-panel col-source-evidence"><div class="col-evidence-head"><div><h4>Source evidence · full imported detail</h4><p class="col-secondary">Mainstreet, QBO and GlassQuest snapshot fields, invoice references, aging, payments and credits. Read-only; the original exports are authoritative.</p></div><button type="button" class="gp-col-button gp-col-button-quiet" id="exportCaseEvidence">Export evidence CSV</button></div><div id="caseSourceEvidence" class="col-evidence-body">Opening accounting records…</div></div>
@@ -119,7 +123,7 @@
       </div>
     </section>
   </div>
-  <script src="collections.js?v=20261118c"></script>
+  <script src="collections.js?v=20261202review"></script>
   <script src="gp-pin.js?v=20261112"></script>
 </body>
 </html>

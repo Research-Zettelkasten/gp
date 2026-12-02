@@ -27,7 +27,15 @@ function caseValue(c){return assessment(c).amount;}
 function casePriority(c){const a=assessment(c);return C.priority({qbo_days_past_due:Math.max(c.qbo_days_past_due||0,c.glassquest_import_id?a.age||0:0),mainstreet_aging:c.mainstreet_aging});}
 function casesSorted(cases){const order={Critical:0,High:1,Medium:2,Standard:3};const sort=$('queueSort').value;return [...cases].sort((a,b)=>sort==='balance'?caseValue(b)-caseValue(a):sort==='customer'?a.customer_name.localeCompare(b.customer_name):sort==='followup'?String(a.next_follow_up||'9999').localeCompare(String(b.next_follow_up||'9999')):order[casePriority(a)]-order[casePriority(b)]||caseValue(b)-caseValue(a));}
 function caseById(id){return state.cases.find(c=>c.id===id);}
-function applyTab(name){state.tab=name;document.querySelectorAll('.col-tab').forEach(b=>{const current=b.dataset.tab===name;b.classList.toggle('active',current);b.setAttribute('aria-selected',String(current));});document.querySelectorAll('[data-pane]').forEach(e=>e.classList.toggle('hidden',e.dataset.pane!==name));if(name==='closeout')loadCloseout().catch(showFailure);if(name==='reconcile')renderReconciliation();if(name==='queue')renderQueue();if(name==='notes')loadRegistry().catch(showFailure);}
+function reportReview() {
+ return window.GPReportReview.mount($('collectionReportReview'),supabaseClient,false);
+}
+function applyTab(name, reportDoc){state.tab=name;
+ if(name==='reports' && state.profile) {
+  if(reportDoc) reportReview().searchDoc(reportDoc);
+  else reportReview().load();
+ }
+document.querySelectorAll('.col-tab').forEach(b=>{const current=b.dataset.tab===name;b.classList.toggle('active',current);b.setAttribute('aria-selected',String(current));});document.querySelectorAll('[data-pane]').forEach(e=>e.classList.toggle('hidden',e.dataset.pane!==name));if(name==='closeout')loadCloseout().catch(showFailure);if(name==='reconcile')renderReconciliation();if(name==='queue')renderQueue();if(name==='notes')loadRegistry().catch(showFailure);}
 function showFailure(e){message(e?.code==='42703'||e?.code==='PGRST202'?'Install the Collections intelligence SQL migration before using this update.':(e?.message||'Something went wrong loading Collections.'),true);setLoading('Unable to sync');}
 async function fetchAll(base,pageSize=500,max=10000){const all=[];for(let i=0;i<max;i+=pageSize){const {data,error}=await base.range(i,i+pageSize-1);if(error)throw error;all.push(...(data||[]));if(!data||data.length<pageSize)break;}if(all.length>=max)throw Error('This dataset exceeds the supported loading limit. No incomplete comparison was shown. Contact your administrator.');return all;}
 async function loadAll(){
@@ -104,6 +112,17 @@ function renderCase(c){state.returnFocus=document.activeElement;state.currentCas
  const facts=[['GlassQuest baseline',dollars(c.glassquest_balance)],['Mainstreet balance',dollars(c.mainstreet_balance)],['QBO open balance',dollars(c.qbo_balance)],['Phone',c.phone||'Not in export'],['Contact',c.contact||'Not in export'],['Customer address',[c.street_address,c.city,c.state_code,c.zip_code].filter(Boolean).join(', ')||'Not in export'],['Last purchase (Mainstreet)',c.last_purchase_text||'Not in export'],['Last payment (Mainstreet)',c.last_payment_text||'Not in export'],['EDI status',c.edi_status||'Not in export'],['EDI activity',c.edi_activity||'Not in export'],['Mainstreet imported note',c.source_collection_notes||'No note in this export'],['QBO store',c.qbo_store_name||'Not in export'],['Invoice date',formatDate(c.invoice_date)],['Due date',formatDate(c.due_date)],['Source missing from latest export',sourceCoverage(c).join(' + ')||'None'],['QBO days past due',c.qbo_balance!==null?String(c.qbo_days_past_due):'Not in export'],['Last Mainstreet import',relative(c.mainstreet_seen_at)],['Last QBO import',relative(c.qbo_seen_at)],['Assigned to',state.staff.find(x=>x.auth_user_id===c.assigned_to)?.employee_name||(c.assigned_to?'Staff member':'Not assigned')],['Accounting fixes still needed',pendingSystems(c).join(' + ')||'None']];
  $('caseFacts').innerHTML=facts.map(([k,v])=>`<div class="col-case-fact"><small>${safe(k)}</small><b>${safe(v)}</b></div>`).join('');
  $('callScript').textContent=['verified','unmatched','missing','archived'].includes(assessment(c).category)?'Review the invoice evidence and identity before any collection contact. No collection script is suggested for this record.':`Hello, this is [your name] calling from GLASSPRO regarding invoice ${c.invoice_number||'[invoice reference]'}. Our records indicate an outstanding balance. Before we proceed, may I confirm whether payment has already been sent or if there is an issue we can help resolve?`;
+ const reportLinks=$('caseReportLinks');reportLinks.replaceChildren();
+ if(c.invoice_number) {
+   const reportLink=document.createElement('button');reportLink.type='button';reportLink.className='gp-col-button gp-col-button-quiet';
+   reportLink.textContent='Check report evidence for this invoice';
+   reportLink.onclick=()=>{closeCase();applyTab('reports',String(c.invoice_number).replace(/^INV0*(?=\d+$)/i,''));};
+   const result=document.createElement('p');result.className='col-secondary';
+   reportLinks.append(result,reportLink);
+   window.GPReportReview.preview(result,supabaseClient,false,c.invoice_number,c.customer_name,()=>{
+     if(state.currentCase?.id===c.id) $('callScript').textContent='Check the dated reconciliation evidence and current source balance before customer contact.';
+   });
+ }
  $('actionNote').value='';$('actionAmount').value='';
  ['contactChannel','contactOutcome','contactPerson','contactDetail','promiseDate','promiseAmount','paymentReference','caseTags','nextActionText'].forEach(id=>$(id).value='');$('actionType').value='note';$('nextFollowup').value=c.next_follow_up||'';$('needsMainstreet').checked=true;$('needsQbo').checked=true;updateActionUI();
  $('assigneeSelect').innerHTML='<option value="">Unassigned</option>'+state.staff.filter(s=>s.auth_user_id&&s.active).map(s=>`<option value="${safe(s.auth_user_id)}">${safe(s.employee_name)}</option>`).join('');
