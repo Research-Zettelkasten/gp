@@ -1386,7 +1386,15 @@
 
     function switchTab(tabId, reportDoc) {
       if(tabId==='matches' && activePortalUser) {
-        const review=window.GPReportReview.mount(document.getElementById('quoteReportReview'),supabaseClient,true);
+        const review=window.GPReportReview.mount(document.getElementById('quoteReportReview'),supabaseClient,true,{
+          collections:activePortalUser.perm_admin||activePortalUser.perm_collections,
+          callbackFor(r){
+            if(r.origin!=='Mainstreet quote')return null;
+            const q=quotesState.find(q=>String(q.quote_number)===r.doc && q.customer_name.trim().toUpperCase()===r.customer.trim().toUpperCase()&&
+              GP_CALLBACKS.dateOnly(q.quote_date)===r.doc_date&&Number(q.total)===Number(r.original));
+            return q?()=>openCallbackModal(q.quote_number):null;
+          }
+        });
         if(reportDoc)review.searchDoc(reportDoc);else review.load();
       }
       if (tabId === "admin-review" && !activePortalUser?.perm_admin) return;
@@ -1527,7 +1535,21 @@
       const quote = quotesState.find(q => q.quote_number === Number(quoteNumber));
       if (!quote) return;
       activeModalQuoteNumber = quote.quote_number;
-      window.GPReportReview.currentInvoices(document.getElementById('callbackCurrentInvoices'),supabaseClient,quote.quote_number);
+      const matchNode=document.getElementById('callbackCurrentInvoices');
+      if(quote.call_data?.invoice_match&&quote.status==='acquired'){
+        window.GPReportReview.currentInvoices(matchNode,supabaseClient,quote.quote_number,null,quote.call_data.invoice_match);
+      }else{
+        window.GPReportReview.currentInvoices(matchNode,supabaseClient,quote.quote_number,
+          ['open','follow_up'].includes(quote.status)?async invoice=>{
+            if(Number(activeModalQuoteNumber)!==Number(quote.quote_number))return;
+            if(!confirm('Confirm invoice '+invoice.document+' for quote #'+quote.quote_number+' and remove this job from active callbacks?'))return;
+            const res=await supabaseClient.rpc('gp_acquire_invoiced_quote',{p_quote:quote.quote_number,p_document:invoice.document,p_day:invoice.invoice_date,p_total:invoice.invoice_total});
+            if(res.error){showToast(res.error.message,'warning');return;}
+            if(Number(activeModalQuoteNumber)===Number(quote.quote_number))closeCallbackModal();
+            const refreshed=await refreshQuoteRecords();
+            showToast(refreshed?'Invoice linked. Job removed from active callbacks.':'Invoice linked. Refresh quotes to update this board.',refreshed?'success':'warning');
+          }:null);
+      }
       window.GPReportReview.preview(document.getElementById('callbackReportFinding'),supabaseClient,true,quote.quote_number,quote.customer_name);
       document.getElementById('callbackReportLink').onclick = () => {
         closeCallbackModal();

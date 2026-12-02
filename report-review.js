@@ -30,7 +30,7 @@ window.GPReportReview = (() => {
     list.append(el('dt',key), el('dd',Array.isArray(val) ? val.join('\n') : String(val)));
   }
   const clients = new WeakMap();
-  function mount(root, db, jobs, onSettlement) {
+  function mount(root, db, jobs, workflow={}) {
     if (clients.has(root)) return clients.get(root);
     const title = el('h3', jobs ? 'Job match review' : 'Report review');
     const dateLine = el('p', '', 'rr-muted');
@@ -125,6 +125,49 @@ window.GPReportReview = (() => {
         field(evidence,'Quest balance',r.balance==null?null:amount(r.balance));field(evidence,'QuickBooks balance',r.qbo_balance==null?null:amount(r.qbo_balance));
         for(const [k,v] of Object.entries(d)) if(k!=='candidates')field(evidence,k,v);
         detail.replaceChildren(button('Close record',closeDetail),el('h4',[r.customer,r.doc].filter(Boolean).join(' · ')),el('p',r.finding),evidence);
+        if(r.paid_case_id||workflow.caseFor){
+          const caseId=r.paid_case_id||workflow.caseFor(r);
+          if(caseId){
+            const link=el('a','Open collection case and customer notes');
+            link.href='collections.html?case='+encodeURIComponent(caseId);detail.append(link);
+          }
+        }
+        if(workflow.callbackFor){
+          const open=workflow.callbackFor(r);if(open)detail.append(button('Open active callback',open));
+        }
+        const related=el('div');
+        const relatedButton=button('Show related reports',async()=>{
+          relatedButton.disabled=true;related.replaceChildren();
+          try {
+            const columns='id,section,doc,customer,doc_date,origin,finding';
+            const bySection=(section)=>db.from('gp_report_queue').select(columns).eq('batch_id',r.batch_id).eq('section',section);
+            const docIds=[r.doc,...candidates.filter(c=>/invoice/i.test(c.source)).map(c=>c.doc)].filter(Boolean);
+            const lookup=[];
+            if(!jobs||workflow.collections){
+              if(docIds.length)for(const section of ['ar','history','conflicts'])lookup.push(bySection(section).in('doc',docIds).order('id').limit(16));
+              const account=d['Quest customer ID'];
+              if(account){
+                const groups=r.section==='applications'?['ar','history','applications']:['applications'];
+                for(const section of groups)lookup.push(bySection(section).contains('details',{'Quest customer ID':account}).order('id').limit(16));
+              }
+            }
+            if((jobs||workflow.quotes)&&r.doc){
+              if(r.section!=='jobs')lookup.push(bySection('jobs').contains('details',{candidates:[{doc:r.doc}]}).order('id').limit(16));
+              else lookup.push(bySection('jobs').eq('customer',r.customer).eq('doc',r.doc).order('id').limit(16));
+            }
+            const responses=await Promise.all(lookup);if(req!==detailSeq)return;
+            const failed=responses.find(x=>x.error);if(failed)throw failed.error;
+            const rows=[...new Map(responses.flatMap(x=>x.data||[]).filter(x=>x.id!==r.id).map(x=>[x.id,x])).values()];
+            if(!rows.length){related.textContent='No additional report records found for this document or Quest account.';return;}
+            const list=el('ul');
+            for(const x of rows){
+              const label=[x.origin,x.doc||x.finding,x.customer,x.doc_date].filter(Boolean).join(' · ');
+              list.append(el('li'));list.lastChild.append(button(label,()=>openItem(x.id)));
+            }
+            related.append(el('p','Related documents and account activity, up to 16 records per lookup. Verify the invoice before applying a payment.'),list);
+          }catch(e){related.textContent=e.message||'Could not load related reports.';relatedButton.disabled=false;}
+        });
+        detail.append(relatedButton,related);
         if(candidates.length){
           detail.append(el('h4','Possible matching jobs'));const list=el('ul');
           for(const c of candidates)list.append(el('li',c.source+' '+c.doc+' · '+c.date+' · source row '+c.row));detail.append(list);
@@ -159,7 +202,7 @@ window.GPReportReview = (() => {
             if(res.error)throw res.error;
             receipt.textContent=paid?'Payment confirmed and collection case archived.':'Review decision saved.';
             if(selected===id)await load();
-            if(paid&&onSettlement)try{await onSettlement();}catch{receipt.textContent+=' Refresh Collections to reload the dashboard totals.';}
+            if(paid&&workflow.onSettlement)try{await workflow.onSettlement();}catch{receipt.textContent+=' Refresh Collections to reload the dashboard totals.';}
           }catch(e){msg.textContent=e.message||'Could not save the decision.';save.disabled=false;}
         });
         if(logResult.data.length){
@@ -197,14 +240,29 @@ window.GPReportReview = (() => {
       }
     } catch { /* The report link remains available when the contextual preview is offline. */ }
   }
-  async function currentInvoices(node, db, number) {
+  async function currentInvoices(node, db, number, onAcquire, saved) {
     const token={};requests.set(node,token);node.textContent='Checking the latest invoice reports…';
+    if(saved){
+      node.textContent='Confirmed invoice '+saved.document+' · '+saved.report_sources+' · '+saved.invoice_date+' · '+amount(saved.invoice_total);
+      return;
+    }
     try {
       const res=await db.rpc('gp_callback_board_matches',{p_quotes:[number]});
       if(requests.get(node)!==token)return;
       if(res.error)throw res.error;
       const rows=res.data?.[0]?.candidates||[];
       node.textContent=rows.length ? 'Check before calling. '+rows.map(r=>r.report_sources+' invoice '+r.document+' ('+r.invoice_date+', '+amount(r.invoice_total)+', '+(Number(r.difference)===0?'exact total':amount(r.difference)+' difference')+')').join(' · '):'';
+      if(rows.length&&onAcquire){
+        const choices=select([['','Choose the matching invoice'],...rows.map((r,i)=>[String(i),r.report_sources+' '+r.document+' · '+r.invoice_date+' · '+amount(r.invoice_total)])]);
+        const save=button('Confirm invoice & mark job acquired',async()=>{
+          const invoice=rows[Number(choices.value)];if(!invoice||choices.value==='')return;
+          save.disabled=true;choices.disabled=true;
+          try{await onAcquire(invoice);}catch(e){node.append(el('p',e.message||'Unable to confirm this invoice. Refresh and try again.'));}
+          finally{choices.disabled=false;save.disabled=choices.value==='';}
+        });
+        save.disabled=true;choices.addEventListener('change',()=>{save.disabled=choices.value==='';});
+        node.append(labeled('Invoice to confirm',choices),save);
+      }
     } catch {if(requests.get(node)===token)node.textContent='Current invoice check unavailable. Verify job status in the source system.';}
   }
   return { mount, preview, currentInvoices };

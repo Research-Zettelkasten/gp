@@ -28,7 +28,16 @@ function casePriority(c){const a=assessment(c);return C.priority({qbo_days_past_
 function casesSorted(cases){const order={Critical:0,High:1,Medium:2,Standard:3};const sort=$('queueSort').value;return [...cases].sort((a,b)=>sort==='balance'?caseValue(b)-caseValue(a):sort==='customer'?a.customer_name.localeCompare(b.customer_name):sort==='followup'?String(a.next_follow_up||'9999').localeCompare(String(b.next_follow_up||'9999')):order[casePriority(a)]-order[casePriority(b)]||caseValue(b)-caseValue(a));}
 function caseById(id){return state.cases.find(c=>c.id===id);}
 function reportReview() {
- return window.GPReportReview.mount($('collectionReportReview'),supabaseClient,false,loadAll);
+ return window.GPReportReview.mount($('collectionReportReview'),supabaseClient,false,{
+  onSettlement:loadAll,quotes:state.profile?.perm_admin||state.profile?.perm_quotes,
+  caseFor(r){
+   if(!r.doc||r.section==='jobs'||r.section==='applications')return null;
+   const match=state.cases.filter(c=>!c.legacy_linked_to&&c.invoice_number?.toUpperCase()===r.doc.toUpperCase()&&c.invoice_date===r.doc_date&&
+    (c.customer_name.trim().toUpperCase()===r.customer.trim().toUpperCase()||
+     (c.legacy_unmatched&&c.case_key==='GQ|'+r.doc.toUpperCase()&&r.section==='ar'&&c.glassquest_balance!=null&&r.balance!=null&&Number(c.glassquest_balance)===Number(r.balance))));
+   return match.length===1?match[0].id:null;
+  }
+ });
 }
 function applyTab(name, reportDoc){state.tab=name;
  if(name==='reports' && state.profile) {
