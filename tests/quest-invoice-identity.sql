@@ -2,12 +2,11 @@
 \ir ../supabase/migrations/20261202221213_match_quest_invoice_identity.sql
 reset role;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
-insert into public.collection_imports(source,file_name,imported_by,status,completed_at,report_as_of,report_kind,report_scope)
- values('glassquest','test identity baseline',auth.uid(),'complete',now(),'2026-12-01','legacy_baseline','partial') returning id as qbase \gset
+select id as qbase from public.collection_imports where source='glassquest' and status='complete' \gset
 insert into public.collection_source_rows(import_id,source,external_key,case_key,customer_name,normalized_customer,invoice_number,transaction_type,transaction_date,original_amount,open_balance,raw)
  select :'qbase','glassquest',doc,'GQ|'||doc,'Unnamed','UNNAMED',doc,'invoice','2026-11-01',100,75,'{"customer_missing":true}' from (values('INV901'),('INV902'),('INV903'),('INV904')) s(doc);
 insert into public.collection_cases(case_key,invoice_number,customer_name,normalized_customer,invoice_date,legacy_unmatched,glassquest_balance,glassquest_import_id)
- select case_key,invoice_number,customer_name,normalized_customer,transaction_date,true,open_balance,import_id from public.collection_source_rows where import_id=:'qbase';
+ select case_key,invoice_number,customer_name,normalized_customer,transaction_date,true,open_balance,import_id from public.collection_source_rows where import_id=:'qbase' and invoice_number in ('INV901','INV902','INV903','INV904');
 insert into public.collection_imports(source,file_name,imported_by,status,completed_at,report_as_of,report_kind,report_scope)
  values('qbo','test identity invoice list',auth.uid(),'complete',now(),'2026-12-02','invoice_verification','partial') returning id as qverify \gset
 insert into public.collection_source_rows(import_id,source,external_key,case_key,customer_name,normalized_customer,invoice_number,transaction_type,transaction_date,original_amount,open_balance,raw)
