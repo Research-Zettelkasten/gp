@@ -5,7 +5,7 @@ window.GPReportReview = (() => {
   const money = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
   const outcomes = {pending:'Unreviewed', verified:'Confirmed', dismissed:'Ruled out', follow_up:'Follow up', reopened:'Reopened'};
   const scopes = {
-    first: ['ar', 'First review', 3], nameorder: ['ar', 'Name-order matches'], ar: ['ar', 'All A/R findings'], history: ['history', 'Quest invoice history'],
+    first: ['ar', 'First review', 3], closures: ['ar','Confirmed findings awaiting payment review'], nameorder: ['ar', 'Name-order matches'], ar: ['ar', 'All A/R findings'], history: ['history', 'Quest invoice history'],
     conflicts: ['conflicts', 'Conflicting QBO records'], applications: ['applications', 'Quest payments and credits'],
     matches: ['jobs', 'Possible job matches', 1], jobs: ['jobs', 'All quotes and work orders']
   };
@@ -34,7 +34,7 @@ window.GPReportReview = (() => {
     if (clients.has(root)) return clients.get(root);
     const title = el('h3', jobs ? 'Job match review' : 'Report review');
     const dateLine = el('p', '', 'rr-muted');
-    const scope = select((jobs ? ['matches','jobs'] : ['first','nameorder','ar','history','conflicts','applications']).map(k=>[k,scopes[k][1]]));
+    const scope = select((jobs ? ['matches','jobs'] : ['first','closures','nameorder','ar','history','conflicts','applications']).map(k=>[k,scopes[k][1]]));
     const status = select([['any','All decisions'],...Object.entries(outcomes)]);
     status.value='pending';
     const progress=el('p','','rr-progress'), receipt=el('p');
@@ -58,7 +58,7 @@ window.GPReportReview = (() => {
     function reset() { page=0;load(); }
     scope.addEventListener('change',()=>{
       const readonly=['history','applications'].includes(scope.value);
-      status.disabled=readonly;status.value=readonly?'any':'pending';reset();
+      status.disabled=readonly||scope.value==='closures';status.value=readonly?'any':scope.value==='closures'?'verified':'pending';reset();
     });status.addEventListener('change',reset);
     search.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(reset,250);});
     async function latest() {
@@ -78,6 +78,7 @@ window.GPReportReview = (() => {
           let query=db.from('gp_report_queue').select(columns,{count:'exact',head}).eq('batch_id',b.id).eq('section',section);
           if(priority)query=query.lte('priority',priority);
           if(nameOrder)query=query.contains('details',{'Identity cross-check':'Reversed name with matching invoice, date and original amount'});
+          if(scope.value==='closures')query=query.eq('payment_candidate',true).is('paid_case_id',null);
           return query;
         }
         let q=scoped(nameOrder ? listColumns+',details' : listColumns);
@@ -96,7 +97,8 @@ window.GPReportReview = (() => {
         ]);
         const {data,count,error}=result;
         if(req!==sequence)return;if(error)throw error;
-        if(tracked)progress.textContent=remaining.error||confirmed.error?'Review counts unavailable.':
+        if(tracked)progress.textContent=remaining.error||confirmed.error?'Review counts unavailable.':scope.value==='closures'?
+          confirmed.count+' confirmed findings awaiting a payment decision':
           'In this report view: '+remaining.count+' unreviewed · '+confirmed.count+' confirmed';
         if(count>0&&!data.length&&page>0){page=Math.floor((count-1)/pageSize);return load();}
         info.textContent=count ? (start+1)+'–'+(start+data.length)+' of '+count.toLocaleString()+' records' : 'No matching records.';

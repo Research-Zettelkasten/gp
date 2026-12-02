@@ -9,6 +9,7 @@ do $$begin if not exists(select 1 from pg_roles where rolname='service_role') th
 \ir ../supabase/migrations/20261202214621_report_payment_settlements.sql
 \ir ../supabase/migrations/20261202215217_protect_confirmed_payment_reimports.sql
 \ir ../supabase/migrations/20261202215825_link_invoiced_callback_workflow.sql
+\ir ../supabase/migrations/20261202220227_carry_latest_report_decisions.sql
 
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
 select public.gp_collections_begin_snapshot('qbo','paid.csv','2026-11-28','invoice_verification','partial',md5('qa-paid')||md5('qa-paid'),1) as inv \gset
@@ -60,6 +61,7 @@ insert into public.collection_source_rows(import_id,source,external_key,case_key
  values(:'reversal','qbo','reversal-710','INV|SAMPLE CUSTOMER|INV710','Sample Customer','SAMPLE CUSTOMER','INV710','invoice','2026-11-27',100,25,'{"balance_present":true}');
 select public.gp_collections_commit_snapshot(:'reversal');
 select pg_temp.check_that((select status='open' from public.collection_cases where id=:'closed'),'later positive invoice verification is surfaced');
+update public.gp_report_review_items set details='{}' where id=:repeat_id;
 select pg_temp.check_that((select paid_case_id is null and outcome='pending' from public.gp_report_queue where id=:repeat_id),'reopened invoice is eligible for review');
 set role authenticated;
 select pg_temp.expect_error(format('select public.gp_settle_report_payment(%s,0,%L)',:repeat_id,'Stale report'), 'zero balance');
