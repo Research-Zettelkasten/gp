@@ -697,7 +697,7 @@
 <script src="gp-geolocation.js?v=1" defer></script>
 <script src="gp-location-requests.js?v=1" defer></script>
 <link rel="stylesheet" href="gp-location-requests.css?v=1">
-<script src="gp-leave.js?v=20261202b"></script>
+<script src="gp-leave.js?v=20261202d"></script>
 <style>
 .gp-leave-controls,.gp-leave-balances,.gp-leave-form{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:12px 0}.gp-leave-field{display:flex;flex-direction:column;gap:5px;flex:1 1 150px;min-width:0}.gp-leave-field input:not([type=checkbox]),.gp-leave-field select{width:100%;box-sizing:border-box}.gp-leave-field input[type=checkbox]{align-self:start;width:auto}.gp-leave-balance{flex:1 1 190px;border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-balance strong{font-size:21px}.gp-leave-form{border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-form h4{flex:0 0 100%;margin:0}.gp-leave-table{overflow-x:auto;margin:8px 0 18px}.gp-leave-table td{white-space:normal;min-width:80px}.gp-leave-table button{margin:2px}.gp-leave-panel p{font-size:12px;color:var(--muted)}
 .gp-people-disclosure>summary{cursor:pointer;font-size:15px;font-weight:800;line-height:1.5;color:inherit;padding:2px 0}
@@ -1030,6 +1030,10 @@
           </div>
         </div>
 
+        <div class="grid-2" style="margin-bottom:12px;">
+          <div><label for="newEmpHireDate">Employment Start Date</label><input type="date" id="newEmpHireDate" onchange="gpPreviewLeaveEligibility()" /><small>Vacation starts one year and one day later; sick time starts three years and one day later.</small></div>
+          <div><label for="newEmpLeaveDay">Standard Paid Leave Hours per Day</label><input type="number" id="newEmpLeaveDay" min="0.25" max="24" step="0.25" value="8" onchange="gpPreviewLeaveEligibility()" /><small id="gpLeaveEligibilityPreview">Enter the actual start date to calculate eligibility.</small></div>
+        </div>
         <label>Assign Workspace Permissions:</label>
         <div class="perm-grid">
           <label class="perm-label"><input type="checkbox" id="permTime" checked /> Time Clock</label>
@@ -1070,9 +1074,6 @@
         <summary>Employee Roster &amp; Classification Directory</summary>
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
           <small style="color:var(--muted);">Deactivate first, then Delete Login &amp; Archive to remove an inactive employee from the main roster without erasing their payroll or customer history.</small>
-          <label style="display:flex;align-items:center;gap:7px;white-space:nowrap;font-weight:700;font-size:12px;">
-            <input type="checkbox" id="gpShowArchived" onchange="gpToggleArchived(this.checked)" /> Show archived employees
-          </label>
         </div>
         <div class="table-wrap">
           <table>
@@ -1091,6 +1092,26 @@
             <tbody id="adminUsersTable"></tbody>
           </table>
         </div>
+        <details id="gpInactiveRosterDisclosure" class="gp-people-disclosure" style="margin-top:12px;border:1px solid var(--border);border-radius:10px;padding:12px;">
+          <summary>Inactive &amp; Archived Employees <span id="gpInactiveRosterCount"></span></summary>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Employee (Click for Breakdown)</th>
+                <th>MOS Division</th>
+                <th>Classification</th>
+                <th>PIN</th>
+                <th>Auth Email</th>
+                <th>Auth / Status</th>
+                <th>Permissions</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="adminInactiveUsersTable"></tbody>
+          </table>
+        </div>
+        </details>
       </details>
       <details id="gpAdminLeaveDisclosure" class="card gp-people-disclosure" style="order:99">
         <summary>Sick &amp; Vacation Management</summary>
@@ -1480,6 +1501,7 @@
 
     let activeUser = null;
     let usersList = [];
+    const isActiveEmployee = u => u?.active === true && !u.archived_at && !u.gpHistoricalOnly;
     let timeLogs = [];
     let commissionLogs = [];
     let vehicleLogs = [];
@@ -2174,6 +2196,7 @@
         if (t.employee_name && !usersList.some(u => isSameEmployee(u.employee_name, t.employee_name))) {
           usersList.push({
             id: Date.now() + Math.floor(Math.random() * 1000),
+            gpHistoricalOnly: true, active: false,
             employee_name: t.employee_name.trim(),
             department: t.department || "Operations",
             employment_type: "Full-Time",
@@ -2218,7 +2241,7 @@
 
     function buildMOSScoreboard({shifts, workOrders} = currentWeekActivity()) {
       return Object.keys(DIV_LEADS).map(div => {
-        const staff = usersList.filter(u => u.department === div);
+        const staff = usersList.filter(u => isActiveEmployee(u) && u.department === div);
         const divTime = shifts.filter(t => {
           if (t.department === div) return true;
           const matchedUser = usersList.find(u => isSameEmployee(u.employee_name, t.employee_name));
@@ -2332,7 +2355,7 @@
       // Never recreate a selected employee option on refresh:
       // doing so silently selects the first staff member while the supervisor is typing.
       const shiftSelect = document.getElementById("addShiftEmpSelect");
-      const employeeChoices = usersList.filter(u => u.employee_name).map(u => ({
+      const employeeChoices = usersList.filter(u => isActiveEmployee(u) && u.employee_name).sort((a,b)=>String(a.employee_name).localeCompare(String(b.employee_name))).map(u => ({
         value: String(u.employee_name),
         text: `${u.employee_name} (${u.department || "Operations"})`
       }));
@@ -2347,7 +2370,7 @@
       }
 
       let otAlerts = 0;
-      renderChangedMarkup("adminOtWatchlistTable",usersList.map(u => {
+      renderChangedMarkup("adminOtWatchlistTable",usersList.filter(isActiveEmployee).map(u => {
         const hrs = activity.shifts.filter(t => isSameEmployee(t.employee_name, u.employee_name))
                             .reduce((a, r) => a + getShiftHours(r), 0);
         const isPT = u.employment_type === "Part-Time";
@@ -2373,7 +2396,7 @@
       updateKpiNumber("statOtAlerts", otAlerts);
 
       // Render Payroll Summary Table inside Time & Geotags Pane
-      renderChangedMarkup("adminPayrollTable", usersList.map(u => {
+      renderChangedMarkup("adminPayrollTable", usersList.filter(u => isActiveEmployee(u) || timeLogs.some(t=>inSelectedPayrollWeek(t.work_date)&&payrollEmployeeMatches(t.employee_name,u.employee_name)) || commissionLogs.some(c=>inSelectedPayrollWeek(c.work_date)&&payrollEmployeeMatches(c.employee_name,u.employee_name))).map(u => {
         const hrs = timeLogs.filter(t => payrollEmployeeMatches(t.employee_name, u.employee_name) && inSelectedPayrollWeek(t.work_date))
                             .reduce((a, r) => a + getShiftHours(r), 0);
         const wosCount = commissionLogs.filter(c => payrollEmployeeMatches(c.employee_name, u.employee_name) && inSelectedPayrollWeek(c.work_date)).length;
@@ -2467,7 +2490,7 @@
         </tr>
       `).join("") || `<tr><td colspan="3" style="text-align:center; color:var(--muted);">Zero exceptions flagged.</td></tr>`);
 
-      renderChangedMarkup("adminUsersTable", usersList.filter(u => gpShowArchivedUsers || !u.archived_at).map(u => {
+      const renderRosterRow = u => {
         let perms = [];
         if (u.perm_time) perms.push("Time");
         if (u.perm_quotes !== false) perms.push("Quotes");
@@ -2505,7 +2528,12 @@
             </td>
           </tr>
         `;
-      }).join(""));
+      };
+      const rosterProfiles=usersList.filter(u=>!u.gpHistoricalOnly).sort((a,b)=>String(a.employee_name).localeCompare(String(b.employee_name)));
+      const inactiveProfiles=rosterProfiles.filter(u=>!isActiveEmployee(u));
+      renderChangedMarkup("adminUsersTable",rosterProfiles.filter(isActiveEmployee).map(renderRosterRow).join("") || '<tr><td colspan="8">No active employees.</td></tr>');
+      renderChangedMarkup("adminInactiveUsersTable",inactiveProfiles.map(renderRosterRow).join("") || '<tr><td colspan="8">No inactive or archived employees.</td></tr>');
+      document.getElementById("gpInactiveRosterCount").textContent=`(${inactiveProfiles.length})`;
 
       renderChangedMarkup("adminCommissionsTable", commissionLogs.map(c => {
         const specs = [c.service_type, c.glass_spec !== "N/A" ? c.glass_spec : "", c.materials_used, c.helper_tech].filter(Boolean).join(" | ");
@@ -2782,7 +2810,7 @@
       if (!reason) return alert("Please enter an Audit Reason for manually adding this shift.");
       if(calculated.breakMinutes===0 && reason.length<10)
         return alert("For a shift without lunch, enter at least 10 characters describing the verified no-lunch exception.");
-      const empObj = usersList.find(u => isSameEmployee(u.employee_name, empName));
+      const empObj = usersList.find(u => isActiveEmployee(u) && u.employee_name === empName);
       if (!empObj) return alert("That employee was removed or renamed. Please select them again.");
       const supervisor = activeUser ? activeUser.employee_name : "Admin";
       const record = {
@@ -2837,13 +2865,7 @@
 
     // Secure administrator provisioning: service role exists ONLY in Supabase.
     let pendingProvisionId=null,visibleProvisionPassword='';
-    let gpShowArchivedUsers = false;
-    window.gpToggleArchived = function(checked){
-      gpShowArchivedUsers = !!checked;
-      const roster = document.getElementById('gpShowArchived');
-      if (roster) roster.checked = gpShowArchivedUsers;
-      renderAdminUI();
-    };
+
     const gpValidEmail = email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email||'').trim());
     async function gpAdminAccountRequest(action, profileId){
       if(!isCloudConnected||!supabaseClient) throw new Error('Supabase is not connected. Sign in again.');
@@ -2948,9 +2970,20 @@
     // ========================================================================
     // USER & ROLE MANAGEMENT CRUD
     // ========================================================================
+    window.gpPreviewLeaveEligibility = function(){
+      const date=document.getElementById("newEmpHireDate").value, hrs=Number(document.getElementById("newEmpLeaveDay").value);
+      const target=document.getElementById("gpLeaveEligibilityPreview");
+      if(!date){target.textContent="Enter the actual start date to calculate eligibility.";return;}
+      const [y,m,d]=date.split("-").map(Number);
+      const anniversary=n=>{const yy=y+n, last=new Date(Date.UTC(yy,m,0)).getUTCDate();const dt=new Date(Date.UTC(yy,m-1,Math.min(d,last)+1));return dt.toISOString().slice(0,10);};
+      target.textContent="Vacation: "+(hrs*5)+" hours from "+anniversary(1)+" · Sick: "+(hrs*2)+" hours from "+anniversary(3);
+    };
     window.resetUserForm = function() {
       document.getElementById("editingUserId").value = "";
       document.getElementById("newEmpName").value = "";
+      document.getElementById("newEmpHireDate").value = "";
+      document.getElementById("newEmpLeaveDay").value = "8";
+      gpPreviewLeaveEligibility();
       document.getElementById("newEmpPin").value = "";
       document.getElementById("newEmpEmail").value = "";
       document.getElementById("newEmpEmail").disabled = false;
@@ -2972,6 +3005,9 @@
       if (!u) return;
       document.getElementById("editingUserId").value = u.id;
       document.getElementById("newEmpName").value = u.employee_name;
+      document.getElementById("newEmpHireDate").value = u.hire_date || "";
+      document.getElementById("newEmpLeaveDay").value = u.leave_day_hours ?? 8;
+      gpPreviewLeaveEligibility();
       document.getElementById("newEmpDept").value = u.department;
       document.getElementById("newEmpType").value = u.employment_type || "Full-Time";
       document.getElementById("newEmpPin").value = u.pin_code;
@@ -3011,7 +3047,11 @@
       const dupEmail = usersList.find(u => String(u.auth_email || "").trim().toLowerCase() === authEmail && String(u.id) !== String(editId));
       if (dupEmail) return alert(`Auth email "${authEmail}" is already assigned to ${dupEmail.employee_name}.`);
 
+      const leaveDayHours=Number(document.getElementById("newEmpLeaveDay").value);
+      if(!Number.isFinite(leaveDayHours)||leaveDayHours<=0||leaveDayHours>24)return alert("Enter valid paid leave hours per day.");
       const obj = {
+        hire_date: document.getElementById("newEmpHireDate").value || null,
+        leave_day_hours: leaveDayHours,
         employee_name: name,
         department: dept,
         employment_type: empType,
@@ -3189,6 +3229,7 @@
       window.GP_ANNOUNCEMENTS.mount(supabaseClient, true)?.();
       GP_LOCATION_REQUESTS.mountAdmin({client:supabaseClient, getUser:()=>activeUser});
       window.GP_LEAVE?.mount({client:supabaseClient,getUser:()=>activeUser,admin:true});
+      document.getElementById("gpWidgetUserRoster").addEventListener("toggle",e=>{if(!e.currentTarget.open)document.getElementById("gpInactiveRosterDisclosure").open=false;});
       startAdminLiveSync();
     });
   </script>
