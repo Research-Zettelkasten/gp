@@ -24,3 +24,11 @@ test('source references and less common report fields are retained instead of si
 test('balance reappearance compares report evidence even if an API transaction began before archival',()=>{const verified=imp('verify','2026-11-18','invoice_verification','full','qbo','2026-11-18T12:00:00Z'),positive=imp('api','2026-11-18','legacy','unknown','qbo','2026-11-18T13:00:00Z');const archived={...c,status:'reconciled',cleared_import_id:'verify',cleared_report_as_of:'2026-11-18',cleared_at:'2026-11-18T13:01:00Z'};assert.equal(I.assess(archived,I.evidenceIndex([verified,positive],[row('verify',0),row('api',25)]),'2026-11-18').category,'reappeared');});
 test('new quote numbers for a returning customer are accepted and duplicate numbers protected',()=>{const candidates=Q.parse([{'Quote #':'101',Customer:'Example Customer',Total:'50'},{'Quote #':'102',Customer:'Example Customer',Total:'60'}],'CSR','2026-11-18');const p=Q.partition(candidates,[{quote_number:101,customer_name:'Example Customer',status:'won',call_data:{notes:'Keep this'}}]);assert.equal(p.accepted.length,1);assert.equal(p.accepted[0].quote_number,102);assert.equal(p.duplicates.length,1);assert.equal(p.returning.length,1);});
 test('quote line items group once; malformed quote IDs and conflicts stop the import',()=>{const rows=[{'Quote #':'101',Customer:'Example Customer',Part:'A',Total:'50'},{'Quote #':'101',Customer:'Example Customer',Part:'B',Total:'50'}];assert.equal(Q.parse(rows,'CSR','2026-11-18')[0].parts.length,2);assert.throws(()=>Q.parse([{'Quote #':'Q-1',Customer:'Example'}],'CSR','2026-11-18'));assert.throws(()=>Q.parse([rows[0],{...rows[1],Customer:'Other Customer'}],'CSR','2026-11-18'));});
+
+test('a confirmed payment stays archived on aging and same-day reuploads',()=>{
+ const paid={...c,status:'reconciled',cleared_at:'2026-11-18T13:00:00Z',cleared_report_as_of:'2026-11-18',confirmed_payment_as_of:'2026-11-18'};
+ for(const [day,kind,reopens] of [['2026-11-19','open_invoices',false],['2026-11-18','invoice_verification',false],['2026-11-19','invoice_verification',true]]){
+  const report=imp('check',day,kind,'full','qbo','2026-11-19T15:00:00Z');
+  assert.equal(I.assess(paid,I.evidenceIndex([report],[row('check',25)]),day).reappeared,reopens);
+ }
+});

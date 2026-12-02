@@ -1,5 +1,9 @@
 \set ON_ERROR_STOP on
 \ir fixtures/collections-base.sql
+alter table public.outstanding_quotes add constraint outstanding_quotes_normalized_customer_name_key unique(normalized_customer_name);
+alter table public.audit_logs add column "timestamp" text not null;
+\ir ../supabase/migrations/20261202214156_accept_returning_customer_quotes.sql
+\ir ../supabase/migrations/20261202215024_quote_import_audit_time.sql
 \ir ../supabase/migrations/2026-11-18-collections-intelligence.sql
 \ir ../supabase/migrations/2026-11-18-quote-callback-import.sql
 -- Installation must be rerunnable without erasing history or changing locked baselines.
@@ -60,7 +64,7 @@ select pg_temp.expect_error(format('select public.gp_collections_clear_verified(
 select pg_temp.expect_error($q$select public.gp_import_quote_callbacks('[{"quote_number":101,"customer_name":"Example","parts":[]}]','fixture.csv')$q$,'administrators');
 reset role;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
-insert into public.outstanding_quotes(quote_number,customer_name,status,call_data,admin_coaching_note) values(101,'Example Customer','won','{"notes":"Keep this receipt"}','Keep coaching');
+insert into public.outstanding_quotes(quote_number,customer_name,normalized_customer_name,status,call_data,admin_coaching_note) values(101,'Example Customer','EXAMPLE CUSTOMER','won','{"notes":"Keep this receipt"}','Keep coaching');
 set role authenticated;
 select pg_temp.check_that((public.gp_import_quote_callbacks('[{"quote_number":101,"customer_name":"Example Customer","parts":[]},{"quote_number":102,"customer_name":"Example Customer","parts":[]}]','Quotes.csv')->>'added')::integer=1,'new quote for same customer accepted');
 reset role;
