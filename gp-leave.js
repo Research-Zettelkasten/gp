@@ -40,14 +40,14 @@ function mount({client,getUser,admin=false}){
  submit(requestForm,admin?'Save leave':'Submit request');
  const history=el('div');host.append(history);
  function current(){return getUser()?.auth_user_id;}
- function selected(){return admin?employee.value:current();}
+ function selected(){return admin?employee.value:String(getUser()?.id??'');}
  function validateYear(){const y=Number(year.value);if(!Number.isInteger(y)||y<2000||y>2100)throw Error('Choose a valid year.');return y;}
  async function read(query){const {data,error}=await query;if(error)throw Error(error.message);return data||[];}
  function render(){
   balance.replaceChildren();history.replaceChildren();
-  const id=selected(),y=Number(year.value),rows=requests.filter(r=>r.employee_id===id);
+  const id=selected(),y=Number(year.value),rows=requests.filter(r=>String(r.employee_id)===id);
   for(const t of types){
-   const a=allow.find(r=>r.employee_id===id&&r.leave_type===t),rr=rows.filter(r=>r.leave_type===t),sum=s=>rr.filter(r=>r.status===s).reduce((n,r)=>n+Number(r.hours),0);
+   const a=allow.find(r=>String(r.employee_id)===id&&r.leave_type===t),rr=rows.filter(r=>r.leave_type===t),sum=s=>rr.filter(r=>r.status===s).reduce((n,r)=>n+Number(r.hours),0);
    const box=el('section',null,'gp-leave-balance');box.append(el('h4',pretty(t)),el('strong',a?num(Number(a.hours)-sum('approved'))+' h remaining':'Not assigned'),el('p','Allotted: '+num(a?.hours)+' h · Approved: '+num(sum('approved'))+' h · Pending: '+num(sum('pending'))+' h'));
    box.append(el('small','Taken through today: '+num(rr.filter(r=>r.status==='approved'&&r.leave_date<=today()).reduce((n,r)=>n+Number(r.hours),0))+' h'));balance.append(box);
   }
@@ -57,7 +57,7 @@ function mount({client,getUser,admin=false}){
  function draw(rows,queue){
   if(!rows.length){history.append(el('p','No records.'));return;}
   const wrap=el('div',null,'gp-leave-table');const table=el('table');const head=el('thead'),hr=el('tr');(admin?['Employee','Date','Type','Hours','Status','Notes','Action']:['Date','Type','Hours','Status','Notes','Action']).forEach(t=>hr.append(el('th',t)));head.append(hr);table.append(head);
-  const body=el('tbody');for(const r of rows){const tr=el('tr');const name=people.find(p=>p.auth_user_id===r.employee_id)?.employee_name||'Former employee';
+  const body=el('tbody');for(const r of rows){const tr=el('tr');const name=people.find(p=>String(p.id)===String(r.employee_id))?.employee_name||'Former employee';
    if(admin)tr.append(el('td',name));[r.leave_date,pretty(r.leave_type),num(r.hours),pretty(r.status),[r.employee_note,r.decision_note].filter(Boolean).join(' / ')].forEach(v=>tr.append(el('td',v)));
    const actions=el('td');if(r.status==='pending'){if(admin){btn(actions,'Approve',()=>decide(r,'approved'));btn(actions,'Deny',()=>decide(r,'denied'));}else btn(actions,'Cancel',()=>decide(r,'cancelled'));}
    if(admin&&r.status==='approved')btn(actions,'Reverse',()=>decide(r,'cancelled'));tr.append(actions);body.append(tr);
@@ -66,25 +66,25 @@ function mount({client,getUser,admin=false}){
  async function refresh(){
   const token=++generation,uid=current();if(!uid){host.replaceChildren();return;}
   try{const y=validateYear();status.textContent='Loading leave records…';
-   if(admin){const list=await read(client.from('app_users').select('auth_user_id,employee_name,active,archived_at').not('auth_user_id','is',null).order('employee_name'));if(token!==generation||current()!==uid)return;people=list;const previous=employee.value;employee.replaceChildren();people.forEach(p=>option(employee,p.auth_user_id,p.employee_name+(p.active===true&&!p.archived_at?'':' (inactive)')));if(people.some(p=>p.auth_user_id===previous))employee.value=previous;}
+   if(admin){const list=await read(client.from('app_users').select('id,auth_user_id,employee_name,active,archived_at').order('employee_name'));if(token!==generation||current()!==uid)return;people=list;const previous=employee.value;employee.replaceChildren();const sorted=[...people].sort((a,b)=>Number(b.active===true&&!b.archived_at)-Number(a.active===true&&!a.archived_at)||String(a.employee_name).localeCompare(String(b.employee_name)));option(employee,'','Select employee…');sorted.forEach(p=>option(employee,String(p.id),p.employee_name+(p.active!==true||p.archived_at?' (inactive / archived)':!p.auth_user_id?' (login not linked)':'')));if(people.some(p=>String(p.id)===previous))employee.value=previous;else if(sorted.length)employee.value=String(sorted[0].id);}
    const a=client.from('gp_leave_allowances').select('*').eq('leave_year',y);
    const r=client.from('gp_leave_requests').select('*').gte('leave_date',y+'-01-01').lte('leave_date',y+'-12-31').order('leave_date',{ascending:false});
    const [aa,rr]=await Promise.all([read(a),read(r)]);if(token!==generation||current()!==uid)return;allow=aa;requests=rr;render();status.textContent='';
   }catch(e){if(token===generation){balance.replaceChildren();history.replaceChildren();status.textContent='Unable to load leave: '+e.message;}}
  }
  async function run(f){if(busy)return;busy=true;const uid=current();try{if(!uid)throw Error('Sign in again.');await f();if(current()===uid){await refresh();status.textContent='Saved. Leave records updated.';}}catch(e){status.textContent='Not confirmed: '+e.message;}finally{busy=false;}}
- if(admin){allowanceForm.addEventListener('submit',e=>{e.preventDefault();run(async()=>{if(!selected())throw Error('Select an employee.');const {error}=await client.from('gp_leave_allowances').upsert({employee_id:selected(),leave_year:validateYear(),leave_type:allowType.value,hours:Number(allowHours.value),reason:allowReason.value.trim()},{onConflict:'employee_id,leave_year,leave_type'});if(error)throw Error(error.message);allowReason.value='';});});employee.addEventListener('change',render);}
+ if(admin){allowanceForm.addEventListener('submit',e=>{e.preventDefault();run(async()=>{if(!selected())throw Error('Select an employee.');const {error}=await client.from('gp_leave_allowances').upsert({employee_id:Number(selected()),leave_year:validateYear(),leave_type:allowType.value,hours:Number(allowHours.value),reason:allowReason.value.trim()},{onConflict:'employee_id,leave_year,leave_type'});if(error)throw Error(error.message);allowReason.value='';});});employee.addEventListener('change',render);}
  requestForm.addEventListener('submit',e=>{e.preventDefault();run(async()=>{
   const id=selected(),y=validateYear(),first=start.value,last=end.value||first;if(!id||!first||last<first||first.slice(0,4)!==String(y)||last.slice(0,4)!==String(y))throw Error('Select dates within the displayed calendar year. Split requests across years.');
   const h=Number(hours.value);if(!Number.isFinite(h)||h<=0||h>24)throw Error('Enter valid daily hours.');
-  const rows=[];for(let d=new Date(first+'T12:00:00Z');d<=new Date(last+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1)){if(weekdays.checked&&[0,6].includes(d.getUTCDay()))continue;rows.push({employee_id:id,leave_date:d.toISOString().slice(0,10),leave_type:requestType.value,hours:h,status:admin?mode.value:'pending',employee_note:admin?'':note.value.trim(),decision_note:admin&&mode.value==='approved'?note.value.trim():''});}
+  const rows=[];for(let d=new Date(first+'T12:00:00Z');d<=new Date(last+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1)){if(weekdays.checked&&[0,6].includes(d.getUTCDay()))continue;rows.push({employee_id:Number(id),leave_date:d.toISOString().slice(0,10),leave_type:requestType.value,hours:h,status:admin?mode.value:'pending',employee_note:admin?'':note.value.trim(),decision_note:admin&&mode.value==='approved'?note.value.trim():''});}
   if(!rows.length)throw Error('No dates selected. Uncheck weekend exclusion if needed.');
   if(admin&&mode.value==='pending')rows.forEach(r=>r.employee_note=note.value.trim());
   if(!confirm('Submit '+rows.length+' day(s), '+num(rows.length*h)+' total hours?'))throw Error('Cancelled; no records submitted.');
   const {error}=await client.from('gp_leave_requests').insert(rows);if(error)throw Error(error.message);note.value='';
  });});
  function decide(r,next){const reason=admin?prompt('Reason for '+next+' (required):'):null;if(admin&&!reason?.trim())return;if(!admin&&!confirm('Cancel this pending request?'))return;run(async()=>{const {data,error}=await client.from('gp_leave_requests').update({status:next,decision_note:reason?.trim()||''}).eq('id',r.id).eq('status',r.status).select('id');if(error)throw Error(error.message);if(data?.length!==1)throw Error('Request changed; refresh and review.');});}
- year.addEventListener('change',refresh);btn(controls,'Refresh',refresh);refresh();
+ year.addEventListener('change',refresh);btn(controls,'Refresh',refresh);if(admin)document.getElementById('gpAdminLeaveDisclosure')?.addEventListener('toggle',e=>{if(e.currentTarget.open)refresh();});refresh();
 }
 window.GP_LEAVE={mount};
 })();
