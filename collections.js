@@ -25,7 +25,7 @@ function assessment(c){return state.assessment.get(c.id)||I.assess(c,state.index
 function pendingSystems(c){const systems=[];if(c.needs_mainstreet_update&&!c.mainstreet_confirmed_at)systems.push('Mainstreet');if(c.needs_qbo_update&&!c.qbo_confirmed_at)systems.push('QBO');return systems;}
 function caseValue(c){return assessment(c).amount;}
 function casePriority(c){const a=assessment(c);return C.priority({qbo_days_past_due:Math.max(c.qbo_days_past_due||0,c.glassquest_import_id?a.age||0:0),mainstreet_aging:c.mainstreet_aging});}
-function casesSorted(cases){const order={Critical:0,High:1,Medium:2,Standard:3};const sort=$('queueSort').value;return [...cases].sort((a,b)=>sort==='balance'?caseValue(b)-caseValue(a):sort==='customer'?a.customer_name.localeCompare(b.customer_name):sort==='followup'?String(a.next_follow_up||'9999').localeCompare(String(b.next_follow_up||'9999')):order[casePriority(a)]-order[casePriority(b)]||caseValue(b)-caseValue(a));}
+function casesSorted(cases){const order={Critical:0,High:1,Medium:2,Standard:3};const sort=$('queueSort').value;return [...cases].sort((a,b)=>sort==='balance'?caseValue(b)-caseValue(a):sort==='customer'?queueCustomer(a).localeCompare(queueCustomer(b)):sort==='followup'?String(a.next_follow_up||'9999').localeCompare(String(b.next_follow_up||'9999')):order[casePriority(a)]-order[casePriority(b)]||caseValue(b)-caseValue(a));}
 function caseById(id){return state.cases.find(c=>c.id===id);}
 function reportReview() {
  return window.GPReportReview.mount($('collectionReportReview'),supabaseClient,false,{
@@ -78,6 +78,9 @@ const identityLabels={
  matched:'GlassQuest and QBO match',review:'Conflicting or ambiguous identity',quest_only:'Named GlassQuest invoice only',
  qbo_only:'QBO candidate only',unidentified:'No named match'
 };
+function queueCustomer(c){
+ return c.legacy_unmatched&&c.invoice_identity?.quest_customer ? c.invoice_identity.quest_customer : c.customer_name;
+}
 function identitySummary(c){
  const proof=c.invoice_identity;
  if(!proof)return '';
@@ -85,7 +88,7 @@ function identitySummary(c){
   proof.qbo_customer&&'QuickBooks: '+proof.qbo_customer].filter(Boolean).join(' · ');
 }
 function renderQueue(){
- const records=filterCases(),groups=new Map();for(const c of records){const customer=C.name(c.customer_name);if(!groups.has(customer))groups.set(customer,{customer:c.customer_name,cases:[]});groups.get(customer).cases.push(c);}
+ const records=filterCases(),groups=new Map();for(const c of records){const name=queueCustomer(c);const customer=C.name(name);if(!groups.has(customer))groups.set(customer,{customer:name,cases:[]});groups.get(customer).cases.push(c);}
  const selected=[...groups.values()].slice(0,state.shown);
  $('queueCount').textContent=`${groups.size.toLocaleString()} customers · ${records.length.toLocaleString()} invoices`;
  $('filterSummary').textContent=`Filtered tracked balance: ${dollars(records.reduce((s,c)=>s+caseValue(c),0))}. Amounts retain historical evidence until verified.`;
@@ -130,7 +133,7 @@ async function saveSnapshot(e){e.preventDefault();const p=state.pendingImport;if
   state.pendingImport=null;$('importPreview').classList.add('hidden');await loadAll();const saved=state.imports.find(i=>i.id===id);message(`Saved ${result.rows} records.${result.historical_only?' Older report retained as history.':` ${saved?.auto_archived_count||0} automatically archived · ${saved?.auto_reopened_count||0} reopened · ${saved?.auto_review_count||0} need review. Notes and source history retained.`}`);
  }catch(e){const missing=e.code==='PGRST202'||e.code==='42703';message(missing?'Install supabase/migrations/2026-11-18-collections-intelligence.sql in Supabase SQL Editor, then retry.':`${e.message||'Import failed'}. An unfinished batch cannot update the queue.`,true);}finally{state.busy=false;$('saveImport').disabled=false;$('cancelImport').disabled=false;}
 }
-function renderCase(c){state.returnFocus=document.activeElement;state.currentCase=c;$('caseMessage').textContent='';renderCaseIntelligence(c);$('caseTitle').textContent=c.customer_name;$('caseSubtitle').textContent=`Invoice ${c.invoice_number||'un-numbered'} · ${readableStatus(c.status)} · ${casePriority(c)} priority`;
+function renderCase(c){state.returnFocus=document.activeElement;state.currentCase=c;$('caseMessage').textContent='';renderCaseIntelligence(c);$('caseTitle').textContent=queueCustomer(c);$('caseSubtitle').textContent=`Invoice ${c.invoice_number||'un-numbered'} · ${readableStatus(c.status)} · ${casePriority(c)} priority`;
  const facts=[['GlassQuest baseline',dollars(c.glassquest_balance)],['Mainstreet balance',dollars(c.mainstreet_balance)],['QBO open balance',dollars(c.qbo_balance)],['Phone',c.phone||'Not in export'],['Contact',c.contact||'Not in export'],['Customer address',[c.street_address,c.city,c.state_code,c.zip_code].filter(Boolean).join(', ')||'Not in export'],['Last purchase (Mainstreet)',c.last_purchase_text||'Not in export'],['Last payment (Mainstreet)',c.last_payment_text||'Not in export'],['EDI status',c.edi_status||'Not in export'],['EDI activity',c.edi_activity||'Not in export'],['Mainstreet imported note',c.source_collection_notes||'No note in this export'],['QBO store',c.qbo_store_name||'Not in export'],['Invoice date',formatDate(c.invoice_date)],['Due date',formatDate(c.due_date)],['Source missing from latest export',sourceCoverage(c).join(' + ')||'None'],['QBO days past due',c.qbo_balance!==null?String(c.qbo_days_past_due):'Not in export'],['Last Mainstreet import',relative(c.mainstreet_seen_at)],['Last QBO import',relative(c.qbo_seen_at)],['Assigned to',state.staff.find(x=>x.auth_user_id===c.assigned_to)?.employee_name||(c.assigned_to?'Staff member':'Not assigned')],['Accounting fixes still needed',pendingSystems(c).join(' + ')||'None']];
  $('caseFacts').innerHTML=facts.map(([k,v])=>`<div class="col-case-fact"><small>${safe(k)}</small><b>${safe(v)}</b></div>`).join('');
  $('callScript').textContent=['verified','unmatched','missing','archived'].includes(assessment(c).category)?'Review the invoice evidence and identity before any collection contact. No collection script is suggested for this record.':`Hello, this is [your name] calling from GLASSPRO regarding invoice ${c.invoice_number||'[invoice reference]'}. Our records indicate an outstanding balance. Before we proceed, may I confirm whether payment has already been sent or if there is an issue we can help resolve?`;
@@ -141,7 +144,7 @@ function renderCase(c){state.returnFocus=document.activeElement;state.currentCas
    reportLink.onclick=()=>{closeCase();applyTab('reports',String(c.invoice_number).replace(/^INV0*(?=\d+$)/i,''));};
    const result=document.createElement('p');result.className='col-secondary';
    reportLinks.append(result,reportLink);
-   window.GPReportReview.preview(result,supabaseClient,false,c.invoice_number,c.customer_name,()=>{
+   window.GPReportReview.preview(result,supabaseClient,false,c.invoice_number,queueCustomer(c),()=>{
      if(state.currentCase?.id===c.id) $('callScript').textContent='Check the dated reconciliation evidence and current source balance before customer contact.';
    });
  }
@@ -152,7 +155,10 @@ function renderCase(c){state.returnFocus=document.activeElement;state.currentCas
  $('caseOverlay').classList.remove('hidden');document.body.style.overflow='hidden';$('closeCase').focus();$('caseHistory').textContent='Loading activity…';$('caseSourceEvidence').textContent='Loading source evidence…';$('accountNotesHistory').textContent='Loading customer-wide notes…';
  loadCaseHistory(c.id).catch(e=>$('caseHistory').textContent=e.message||'Could not load history.');
  loadCaseEvidence(c).catch(e=>$('caseSourceEvidence').textContent=e.message||'Could not load accounting evidence.');
- loadAccountNotes(c).catch(e=>$('accountNotesHistory').textContent=e.message||'Could not load account notes.');}
+ $('accountNoteForm').classList.toggle('hidden',!!c.legacy_unmatched);
+ if(c.legacy_unmatched){
+  state.currentAccountNotes=[];$('accountNotesHistory').textContent='Link the customer account to view and add customer-wide notes.';
+ }else loadAccountNotes(c).catch(e=>$('accountNotesHistory').textContent=e.message||'Could not load account notes.');}
 function closeCase(){$('caseOverlay').classList.add('hidden');document.body.style.overflow='';state.currentCase=null;state.returnFocus?.focus();}
 function updateActionUI(){const t=$('actionType').value;$('resolvedFlags').classList.toggle('hidden',t!=='rectified');if(t==='confirm_mainstreet'&&state.currentCase&&!state.currentCase.needs_mainstreet_update)message('This case does not have a Mainstreet correction pending.',true);}
 const evidenceLabels={source_row:'Source row',transaction_ref:'Transaction ID',ref1:'Reference 1',ref2:'Reference 2',ref3:'Reference 3',address:'Street address',city:'City',state:'State',zip_code:'Zip code',contact:'Mainstreet contact',phone:'Phone',collection_notes:'Mainstreet collection notes',last_payment:'Last payment',last_purchase:'Last purchase',aging_current:'Current bucket',aging_over_30:'30+ days',aging_over_60:'60+ days',aging_over_90:'90+ days',aging_over_120:'120+ days',edi_status:'EDI status',edi_activity:'EDI activity',store_full_name:'QBO store',report_row:'QBO CSV row',source_customer_heading:'Customer header',transaction_number:'QBO transaction number',past_due_text:'Past due field',original_date:'Original date text',original_due_date:'Original due date text'};
@@ -292,7 +298,7 @@ function bindIntelligence(){
  $('resetFilters').addEventListener('click',()=>{['queueSearch','queueMin','queueMax'].forEach(id=>$(id).value='');['queueIdentity','queueSource','queueEvidence','queuePriority','queueAge','queueFollowup','queueAssignee'].forEach(id=>$(id).value='all');$('queueStatus').value='active';$('queueSort').value='priority';state.shown=100;renderQueue();});
  ['notesSearch','notesCustomer','notesType','notesAuthor','notesCategory','notesFrom','notesTo'].forEach(id=>$(id).addEventListener(/Search|Customer/.test(id)?'input':'change',()=>{state.notesShown=100;renderRegistry();}));$('moreNotes').addEventListener('click',()=>{state.notesShown+=100;renderRegistry();});
  $('exportNotes').addEventListener('click',()=>downloadCollectionCsv(`GLASSPRO-Collections-Notes-${localDay()}.csv`,['Recorded at','Type','Customer','Invoice','Category','Subject','Note','Author ID','Case ID','References'],filteredRegistry().map(r=>[r.created_at,r.registry_type,r.customer_name,r.invoice_number,r.category,r.subject,r.note,r.recorded_by,r.case_id||'',JSON.stringify(r.details||{})])));
- $('exportQueue').addEventListener('click',()=>downloadCollectionCsv(`GLASSPRO-Collections-Queue-${localDay()}.csv`,['Customer','Invoice','Mainstreet balance','QBO balance','GlassQuest baseline','Work status','Evidence','Invoice match','Invoice age days','Report as of','Follow-up','Assigned employee ID'],filterCases().map(c=>{const a=assessment(c);return[c.customer_name,c.invoice_number,a.mainstreet?.open_balance,a.qbo?.open_balance,a.glassquest?.open_balance,c.status,a.label,identitySummary(c),a.age,a.lastReport,c.next_follow_up,c.assigned_to];})));
+ $('exportQueue').addEventListener('click',()=>downloadCollectionCsv(`GLASSPRO-Collections-Queue-${localDay()}.csv`,['Customer','Invoice','Mainstreet balance','QBO balance','GlassQuest baseline','Work status','Evidence','Invoice match','Invoice age days','Report as of','Follow-up','Assigned employee ID'],filterCases().map(c=>{const a=assessment(c);return[queueCustomer(c),c.invoice_number,a.mainstreet?.open_balance,a.qbo?.open_balance,a.glassquest?.open_balance,c.status,a.label,identitySummary(c),a.age,a.lastReport,c.next_follow_up,c.assigned_to];})));
  document.addEventListener('keydown',e=>{if(e.key!=='Tab'||!state.currentCase)return;const items=[...$('caseOverlay').querySelectorAll('button,input,select,textarea,a[href]')].filter(el=>!el.disabled&&el.getClientRects().length);const first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}});
 }
 function bind(){document.querySelectorAll('.col-tab').forEach(b=>b.addEventListener('click',()=>applyTab(b.dataset.tab)));$('btnSignOut').addEventListener('click',()=>GP.signOut(supabaseClient));$('refreshBtn').addEventListener('click',()=>loadAll().catch(showFailure));
