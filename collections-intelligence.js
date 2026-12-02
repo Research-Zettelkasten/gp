@@ -94,7 +94,8 @@ function evidenceIndex(imports,rows){const byImport=new Map(imports.map(i=>[i.id
 function assess(c,index,today){
  const rows=index?.byCase.get(c.case_key)||[],known=source=>{
   const aliases=c.customer_id&&c.invoice_date?index?.byCustomerInvoice?.get([c.customer_id,C.num(c.invoice_number),c.invoice_date].join('|'))||[]:[];
-  const candidates=[...rows,...aliases.filter(r=>r.case_key!==c.case_key&&(r.customer_identity_verified||['manual','verified_alias'].includes(c.customer_link_method)))].filter(r=>r.source===source).sort((a,b)=>rank(b.import).localeCompare(rank(a.import)));
+  const linkedQuest=source==='glassquest'&&c.glassquest_case_key?index?.byCase.get(c.glassquest_case_key)||[]:[];
+  const candidates=[...rows,...linkedQuest,...aliases.filter(r=>r.case_key!==c.case_key&&(r.customer_identity_verified||['manual','verified_alias'].includes(c.customer_link_method)))].filter(r=>r.source===source).sort((a,b)=>rank(b.import).localeCompare(rank(a.import)));
   const row=candidates[0],i=index?.byImport.get(c[source+'_import_id']);
   const fallback=c[source+'_balance']==null?null:{source,open_balance:Number(c[source+'_balance']),import:i||null,raw:{},fallback:true};
   return row&&(!fallback||rank(row.import)>=rank(i))?row:fallback;
@@ -116,6 +117,7 @@ function assess(c,index,today){
 }
 function filterCase(c,a,f,today,userId){
  if(c.legacy_linked_to)return false;
+ if(f.identity&&f.identity!=='all'&&c.invoice_identity?.match_kind!==f.identity)return false;
  if(f.status==='active'&&!((['open','contacted','promise','disputed'].includes(c.status)&&a.amount>0.005)||a.reappeared))return false;
  if(f.status&&f.status!=='active'&&f.status!=='all'&&c.status!==f.status)return false;
  if(f.source&&f.source!=='all'&&!a.sources.includes(f.source))return false;
@@ -127,7 +129,17 @@ function filterCase(c,a,f,today,userId){
  if(f.assignee==='none'&&c.assigned_to)return false;
  if(f.min!==''&&f.min!=null&&a.amount<Number(f.min))return false;
  if(f.max!==''&&f.max!=null&&a.amount>Number(f.max))return false;
- const needle=String(f.search||'').trim();if(needle&&!C.name([c.customer_name,c.invoice_number,c.phone,c.contact,c.source_collection_notes].join(' ')).includes(C.name(needle)))return false;
+ const needle=String(f.search||'').trim();
+ if(needle){
+  const proof=c.invoice_identity;
+  const searchFields=[c.customer_name,c.invoice_number,c.phone,c.contact,c.source_collection_notes,proof?.quest_customer,proof?.quest_account,proof?.qbo_customer];
+  const currency=/^(?:\$\s*[\d,]+(?:\.\d{1,2})?|[\d,]+\.\d{2})$/.test(needle);
+  if(currency){
+   const cents=Math.round(Number(needle.replace(/[$,\s]/g,''))*100);
+   const amounts=[proof?.original_amount,...[a.qbo,a.mainstreet,a.glassquest].flatMap(s=>[s?.original_amount,s?.open_balance])];
+   if(!amounts.some(v=>v!=null&&Math.round(Number(v)*100)===cents))return false;
+  }else if(!C.name(searchFields.filter(Boolean).join(' ')).includes(C.name(needle)))return false;
+ }
  return true;
 }
 return{date,amount,parseReport,rank,newest,kind,selectedImports,evidenceIndex,assess,filterCase};

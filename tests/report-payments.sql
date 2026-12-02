@@ -75,3 +75,5 @@ select set_config('request.jwt.claim.sub','44444444-4444-4444-8444-444444444444'
 set role authenticated;
 select pg_temp.expect_error('select public.gp_callback_board_matches(array[70101]::bigint[])','Quote Callback permission required');
 reset role;
+
+\ir quest-invoice-identity.sql
