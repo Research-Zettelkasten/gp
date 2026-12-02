@@ -5,7 +5,7 @@ window.GPReportReview = (() => {
   const money = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
   const outcomes = {pending:'Unreviewed', verified:'Confirmed', dismissed:'Ruled out', follow_up:'Follow up', reopened:'Reopened'};
   const scopes = {
-    first: ['ar', 'First review', 3], ar: ['ar', 'All A/R findings'], history: ['history', 'Quest invoice history'],
+    first: ['ar', 'First review', 3], nameorder: ['ar', 'Name-order matches'], ar: ['ar', 'All A/R findings'], history: ['history', 'Quest invoice history'],
     conflicts: ['conflicts', 'Conflicting QBO records'], applications: ['applications', 'Quest payments and credits'],
     matches: ['jobs', 'Possible job matches', 1], jobs: ['jobs', 'All quotes and work orders']
   };
@@ -34,7 +34,7 @@ window.GPReportReview = (() => {
     if (clients.has(root)) return clients.get(root);
     const title = el('h3', jobs ? 'Job match review' : 'Report review');
     const dateLine = el('p', '', 'rr-muted');
-    const scope = select((jobs ? ['matches','jobs'] : ['first','ar','history','conflicts','applications']).map(k=>[k,scopes[k][1]]));
+    const scope = select((jobs ? ['matches','jobs'] : ['first','nameorder','ar','history','conflicts','applications']).map(k=>[k,scopes[k][1]]));
     const status = select([['any','All decisions'],...Object.entries(outcomes)]);
     const search = el('input'); search.type='search'; search.maxLength=120; search.placeholder='Customer or document number';
     const filters=el('div',null,'rr-filters');
@@ -66,8 +66,11 @@ window.GPReportReview = (() => {
         if(!batch){dateLine.textContent='';info.textContent='No published report batch is available.';return;}
         dateLine.textContent=batch.label+' · As of '+batch.as_of;
         const [section,,priority]=scopes[scope.value];
-        let q=db.from('gp_report_queue').select('id,doc,customer,finding,priority,origin,original,balance,qbo_balance,outcome,doc_date',{count:'exact'}).eq('batch_id',b.id).eq('section',section);
+        const listColumns='id,doc,customer,finding,priority,origin,original,balance,qbo_balance,outcome,doc_date';
+        const nameOrder=scope.value==='nameorder';
+        let q=db.from('gp_report_queue').select(nameOrder ? listColumns+',details' : listColumns,{count:'exact'}).eq('batch_id',b.id).eq('section',section);
         if(priority)q=q.lte('priority',priority);
+        if(scope.value==='nameorder')q=q.contains('details',{'Identity cross-check':'Reversed name with matching invoice, date and original amount'});
         if(status.value!=='any')q=q.eq('outcome',status.value);
         const term=search.value.trim();
         if(term){
@@ -83,8 +86,10 @@ window.GPReportReview = (() => {
           const row=el('tr'), id=el('td'), who=el('td'), finding=el('td'), value=el('td');
           id.append(button(r.doc||'View entry',()=>openItem(r.id)),el('small',r.origin));
           who.append(document.createTextNode(r.customer||'Name unavailable'),el('small',r.doc_date||''));
-          finding.textContent=r.finding;
-          value.textContent=jobs?amount(r.original):amount(r.balance)+' / '+amount(r.qbo_balance);
+          const namedBalance=nameOrder ? r.details?.['QBO balance on name-order match'] : null;
+          finding.textContent=namedBalance!=null ? (Number(namedBalance)===0?'QBO zero on name-order match':'Check QBO balance on name-order match') : r.finding;
+          value.textContent=jobs?amount(r.original):amount(r.balance)+' / '+amount(namedBalance??r.qbo_balance);
+          if(namedBalance!=null)value.append(el('small','QBO candidate'));
           row.append(id,who,finding,value,el('td',outcomes[r.outcome]||r.outcome));body.append(row);
         }
         previous.disabled=page===0;next.disabled=start+data.length>=count;
@@ -170,7 +175,7 @@ window.GPReportReview = (() => {
       if(requests.get(node)!==token)return;
       if(res.error)throw res.error;
       const rows=res.data||[];
-      node.textContent=rows.length ? 'Verify before calling. The same customer and total appear on '+rows.map(r=>r.report_sources+' invoice '+r.document+' ('+r.invoice_date+')').join(', ')+'.' : '';
+      node.textContent=rows.length ? 'Verify before calling. A customer name and total match within 30 days on '+rows.map(r=>r.report_sources+' invoice '+r.document+' ('+r.invoice_date+')').join(', ')+'.' : '';
     } catch {if(requests.get(node)===token)node.textContent='Current invoice check unavailable. Verify job status in the source system.';}
   }
   return { mount, preview, currentInvoices };
