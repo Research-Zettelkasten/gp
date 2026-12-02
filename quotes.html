@@ -590,6 +590,7 @@
             <div class="border-2 border-glasspro-red bg-red-50/70 px-4 py-2 rounded-xl text-right">
               <div class="text-[10px] font-bold uppercase tracking-widest text-red-700">Quote #</div>
               <div id="modalQuoteNumber" class="text-xl font-mono font-black text-slate-900"></div>
+              <p id="callbackCurrentInvoices" aria-live="polite" class="text-sm font-bold"></p>
               <p id="callbackReportFinding" aria-live="polite" class="text-sm font-bold"></p>
               <button type="button" id="callbackReportLink" class="text-sm font-bold underline">Check job matches for this quote</button>
             </div>
@@ -1478,6 +1479,7 @@
       const quote = quotesState.find(q => q.quote_number === Number(quoteNumber));
       if (!quote) return;
       activeModalQuoteNumber = quote.quote_number;
+      window.GPReportReview.currentInvoices(document.getElementById('callbackCurrentInvoices'),supabaseClient,quote.quote_number);
       window.GPReportReview.preview(document.getElementById('callbackReportFinding'),supabaseClient,true,quote.quote_number,quote.customer_name);
       document.getElementById('callbackReportLink').onclick = () => {
         closeCallbackModal();
