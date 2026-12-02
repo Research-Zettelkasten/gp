@@ -218,7 +218,8 @@
 <script src="gp-employee-home.js?v=20261123b" defer></script>
 <script>try {document.documentElement.dataset.gpTheme=localStorage.getItem('gp2_theme_default')==='dark'?'dark':'light';} catch(e) {}</script>
 <link rel="stylesheet" href="gp-ux.css?v=20261123b">
-<script src="gp-ux.js?v=20261123d" defer></script>
+<script src="gp-shift-history.js?v=20261202"></script>
+<script src="gp-ux.js?v=20261202" defer></script>
 <script src="gp-time-core.js?v=20261123b"></script>
 <script src="gp-clock-in-change.js?v=20261123e"></script>
 <link rel="stylesheet" href="gp-clock-in-change.css?v=20261124b">
@@ -238,6 +239,7 @@
 <style>
 .gp-leave-controls,.gp-leave-balances,.gp-leave-form{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:12px 0}.gp-leave-field{display:flex;flex-direction:column;gap:5px;flex:1 1 150px;min-width:0}.gp-leave-field input:not([type=checkbox]),.gp-leave-field select{width:100%;box-sizing:border-box}.gp-leave-field input[type=checkbox]{align-self:start;width:auto}.gp-leave-balance{flex:1 1 190px;border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-balance strong{font-size:21px}.gp-leave-form{border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-form h4{flex:0 0 100%;margin:0}.gp-leave-table{overflow-x:auto;margin:8px 0 18px}.gp-leave-table td{white-space:normal;min-width:80px}.gp-leave-table button{margin:2px}.gp-leave-panel p{font-size:12px;color:var(--muted)}
 .gp-leave-disclosure{margin-top:12px}.gp-leave-disclosure>summary{cursor:pointer;font-weight:800;padding:2px 0;color:inherit;line-height:1.5}.gp-leave-disclosure>summary:focus-visible{outline:2px solid currentColor;outline-offset:4px}.gp-leave-disclosure[open]>summary{padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:12px}#gpEmployeeLeave>.card-title{display:none}
+.gp-shift-export{position:relative;align-self:center}.gp-shift-export>summary{cursor:pointer;list-style:none}.gp-shift-export>summary::-webkit-details-marker{display:none}.gp-shift-export-menu{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--border);background:var(--card,#fff);border-radius:8px}.gp-shift-export:not([open])>.gp-shift-export-menu{display:none}
 </style>
 </head>
 <body class="gp-app gp-auth-mode">
@@ -514,7 +516,7 @@
         <!-- RIGHT COLUMN: MY SHIFT HISTORY -->
         <div>
           <div class="card">
-            <div class="card-title">My Shift & Geotag History</div>
+            <div class="card-title"><span>My Shift &amp; Geotag History</span><details class="gp-shift-export"><summary class="btn-outline">Export ▾</summary><div class="gp-shift-export-menu"><button type="button" class="btn-outline" onclick="this.closest('details').open=false;exportMyShiftHistory()">Download CSV</button><button type="button" class="btn-outline" onclick="this.closest('details').open=false;printMyShiftHistory()">Print / Save as PDF</button></div></details></div>
             <div class="gp-week-nav" aria-label="Timecard week selection"><button type="button" id="empWeekPrevious">← Previous week</button><button type="button" id="empWeekCurrent">This week</button><button type="button" id="empWeekNext">Next week →</button><label for="empWeekDate">Jump to a date<input type="date" id="empWeekDate"></label></div>
             <div id="empWeekRange" class="gp-week-period" aria-live="polite"></div>
             <div class="gp-week-summary"><div><small>Recorded paid hours</small><strong id="empWeekHours">0.00 hrs</strong></div><div><small>Completed shifts</small><strong id="empWeekShifts">0</strong></div><div><small>Needs manager review</small><strong id="empWeekReviews">0</strong></div></div>
@@ -1240,6 +1242,16 @@
       if(!GP_TIME.validDay(value))return;
       employeeWeek=GP_TIME.week(value);employeeWeekFollowsNow=follow||employeeWeek===GP_TIME.week();renderHistoryTable();
     }
+    function shiftHistoryClock(value){return GP_SHIFT_HISTORY.format(value,GP_SHIFT_HISTORY.military(activeUser));}
+    window.addEventListener('gp:shift-time-format',()=>{if(activeUser)renderHistoryTable();});
+    window.printMyShiftHistory=function(){if(!activeUser)return;const week=employeeWeek||GP_TIME.week();const summary=GP_TIME.summary(timeLogs,activeUser,week);GP_SHIFT_HISTORY.print({rows:summary.rows,start:week,end:GP_TIME.addDays(week,6),user:activeUser});};
+    window.exportMyShiftHistory=function(){
+      if(!activeUser)return;
+      const week=employeeWeek||GP_TIME.week(),rows=GP_TIME.summary(timeLogs,activeUser,week).rows;
+      const cell=v=>{let t=String(v??'');if(/^[=+\-@\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
+      const data=[['Date','Clock In','Clock Out','Lunch Out','Lunch Back','Break Minutes','Recorded Paid Hours','Location','Notes'],...rows.map(r=>[r.work_date,r.clock_in?shiftHistoryClock(r.clock_in):'',r.clock_out?shiftHistoryClock(r.clock_out):'',r.lunch_out_time?shiftHistoryClock(r.lunch_out_time):'',r.lunch_in_time?shiftHistoryClock(r.lunch_in_time):'',r.break_minutes||0,format00(r.decimal_hours),r.clock_in_location||'',r.notes||''])];
+      const url=URL.createObjectURL(new Blob([data.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='GLASSPRO_My_Shifts_'+week+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    };
     function renderHistoryTable() {
       if (!activeUser) return;
       const current=GP_TIME.week();if(!employeeWeek||employeeWeekFollowsNow)employeeWeek=current;
@@ -1255,8 +1267,8 @@
       const markup=myLogs.map(r=>{
         const validCoords=/^-?\d{1,3}(?:\.\d+)?,-?\d{1,3}(?:\.\d+)?$/.test(r.clock_in_coords||'');
         const mapLink=validCoords?`<a class="map-link" href="https://www.google.com/maps?q=${encodeURIComponent(r.clock_in_coords)}" target="_blank" rel="noopener noreferrer">[Map Pin]</a>`:'';
-        return `<tr><td>${GP.escapeHtml(r.work_date)}</td><td>${GP.escapeHtml(r.clock_in)} – ${GP.escapeHtml(r.clock_out)}</td><td style="font-size:11px;">${GP.escapeHtml(r.clock_in_location||r.notes||'Standard Punch')} ${mapLink}
-        ${r.lunch_out_time&&r.lunch_in_time?`<div>Lunch ${GP.escapeHtml(r.lunch_out_time)}–${GP.escapeHtml(r.lunch_in_time)} · ${Number(r.break_minutes)||0}m</div>`:''}
+        return `<tr><td>${GP.escapeHtml(r.work_date)}</td><td>${GP.escapeHtml(shiftHistoryClock(r.clock_in))} – ${GP.escapeHtml(shiftHistoryClock(r.clock_out))}</td><td style="font-size:11px;">${GP.escapeHtml(r.clock_in_location||r.notes||'Standard Punch')} ${mapLink}
+        ${r.lunch_out_time&&r.lunch_in_time?`<div>Lunch ${GP.escapeHtml(shiftHistoryClock(r.lunch_out_time))}–${GP.escapeHtml(shiftHistoryClock(r.lunch_in_time))} · ${Number(r.break_minutes)||0}m</div>`:''}
         ${r.clock_in_correction_id?'<div class="badge badge-ok">Clock-in correction approved</div>':''}
         ${r.auto_clocked_out?'<div class="badge badge-warn">Automatic clock-out</div>':''}
         ${r.clock_out_review_status==='pending'?'<div class="badge badge-warn">Clock-out pending manager review</div>':r.clock_out_review_status==='approved'?'<div class="badge badge-ok">Clock-out reviewed</div>':''}
