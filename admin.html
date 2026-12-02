@@ -1230,7 +1230,7 @@
       <!-- DRAWER B: ADD MISSING TIME PUNCH FOR AN EMPLOYEE -->
       <div id="addMissingTimeCard" class="card hidden" style="border: 2px solid var(--green); background:#F8FAFC;">
         <div class="card-title">
-          <span>Add Missing Time Shift for Employee (Audited)</span>
+          <span>Clock In Employee / Add Missing Shift (Audited)</span>
           <button type="button" class="btn-outline" style="color:var(--red); border-color:var(--red);" onclick="document.getElementById('addMissingTimeCard').classList.add('hidden')">Cancel</button>
         </div>
 
@@ -1251,8 +1251,9 @@
             <input type="time" id="addShiftStart" value="08:00" oninput="previewAddedShiftHours()" />
           </div>
           <div>
-            <label>Clock-Out Time *</label>
-            <input type="time" id="addShiftEnd" value="17:00" oninput="previewAddedShiftHours()" />
+            <label for="addShiftEnd">Clock-Out Time (optional)</label>
+            <input type="time" id="addShiftEnd" oninput="previewAddedShiftHours()" />
+            <small>Leave blank to start an active live shift. Times are Eastern.</small>
           </div>
           <div>
             <label>Manual Break Minutes (if exact times unavailable)</label>
@@ -1300,8 +1301,8 @@
         </div>
       </div>
 
-      <div id="gpWidgetLiveTime" class="card live-sync-card gp-widget-section"><div class="card-title"><span><span class="live-sync-dot"></span>Live Time Monitoring</span><span id="timeLiveSyncStatus" class="badge badge-ok">Connecting…</span></div><p style="font-size:12px;color:var(--muted);margin-bottom:12px;">Correct clock-in or lunch punches while an employee is working, or use Clock Out to end the shift. Each change requires an audit reason.</p><div class="table-wrap"><table><thead><tr><th>Employee</th><th>Department</th><th>Clocked In</th><th>Paid Elapsed</th><th>Lunch status</th><th>Clock-In Location</th><th>Action</th></tr></thead><tbody id="adminActiveTimeTable"></tbody></table></div></div>
-      <div id="gpWidgetTimeHistory" class="card gp-widget-section"><div class="card-title"><span>Shift History & Geotags — By Employee / Selected Week</span><div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="btn-outline" onclick="setAllTimeGroups(true)">Expand All</button><button type="button" class="btn-outline" onclick="setAllTimeGroups(false)">Collapse All</button><button type="button" class="btn-outline" style="border-color:var(--green);color:var(--green);" onclick="openAddMissingShiftModal()">+ Add Missing Shift</button><button type="button" class="btn-outline" onclick="exportTimeCSV()">Export Selected Week CSV</button></div></div><p style="font-size:12px;color:var(--muted);margin-bottom:12px;">Only shifts from the selected Monday–Sunday week are shown. Employees are listed A–Z by last name. Select a name to expand their shifts. <b>Edit Punch</b> now supports exact Lunch Out / Lunch Back timestamps, which calculate the unpaid break automatically. Every manual adjustment requires an audit reason.</p><div id="adminTimeGroups"></div></div>
+      <div id="gpWidgetLiveTime" class="card live-sync-card gp-widget-section"><div class="card-title"><span><span class="live-sync-dot"></span>Live Time Monitoring</span><span id="timeLiveSyncStatus" class="badge badge-ok">Connecting…</span></div><p style="font-size:12px;color:var(--muted);margin-bottom:12px;">Correct clock-in or lunch punches while an employee is working, or use Clock Out to end the shift. Each change requires an audit reason.</p><button type="button" class="btn-outline" style="margin-bottom:12px;color:var(--green);border-color:var(--green);" onclick="openAddMissingShiftModal()">+ Clock In Employee</button><div class="table-wrap"><table><thead><tr><th>Employee</th><th>Department</th><th>Clocked In</th><th>Paid Elapsed</th><th>Lunch status</th><th>Clock-In Location</th><th>Action</th></tr></thead><tbody id="adminActiveTimeTable"></tbody></table></div></div>
+      <div id="gpWidgetTimeHistory" class="card gp-widget-section"><div class="card-title"><span>Shift History & Geotags — By Employee / Selected Week</span><div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="btn-outline" onclick="setAllTimeGroups(true)">Expand All</button><button type="button" class="btn-outline" onclick="setAllTimeGroups(false)">Collapse All</button><button type="button" class="btn-outline" style="border-color:var(--green);color:var(--green);" onclick="openAddMissingShiftModal()">+ Clock In / Add Shift</button><button type="button" class="btn-outline" onclick="exportTimeCSV()">Export Selected Week CSV</button></div></div><p style="font-size:12px;color:var(--muted);margin-bottom:12px;">Only shifts from the selected Monday–Sunday week are shown. Employees are listed A–Z by last name. Select a name to expand their shifts. <b>Edit Punch</b> now supports exact Lunch Out / Lunch Back timestamps, which calculate the unpaid break automatically. Every manual adjustment requires an audit reason.</p><div id="adminTimeGroups"></div></div>
     </div>
 
     <!-- ====================================================================
@@ -1601,7 +1602,22 @@
       return result;
     }
     window.previewEditedHours = () => showPunchPreview("edit");
-    window.previewAddedShiftHours = () => showPunchPreview("add");
+    window.previewAddedShiftHours = () => {
+      const live = !document.getElementById("addShiftEnd").value;
+      document.getElementById("saveAdminAddedShiftButton").textContent = live ? "Clock In Employee & Record Audit" : "Insert Shift & Record to Supervisor Audit Log";
+      if (!live) {
+        document.getElementById("addShiftLunchOut").disabled = false;
+        document.getElementById("addShiftLunchBack").disabled = false;
+        return showPunchPreview("add");
+      }
+      const summary = document.getElementById("addShiftLunchSummary");
+      const hasBreak = Number(document.getElementById("addShiftBreak").value || 0) !== 0 || document.getElementById("addShiftLunchOut").value || document.getElementById("addShiftLunchBack").value;
+      document.getElementById("addShiftBreak").disabled = true;
+      document.getElementById("addShiftLunchOut").disabled = true;
+      document.getElementById("addShiftLunchBack").disabled = true;
+      summary.style.color = hasBreak ? "#b91c1c" : "#334155";
+      summary.textContent = hasBreak ? "Clear the previously entered lunch punches or break minutes in completed-shift mode before starting a live shift." : "Active shift: lunch can be recorded by the employee or corrected in Live Time Monitoring. No completed timecard is created yet.";
+    };
 
     // Safely extracts numeric hours from any time_log row (even if decimal_hours was stored under another field)
     function getShiftHours(r) {
@@ -2701,7 +2717,11 @@
 
     window.openAddMissingShiftModal = function() {
       document.getElementById("editTimeCard").classList.add("hidden");
-      document.getElementById("addShiftDate").value = GP.localDate();
+      const now = GP_TIME.parts();
+      document.getElementById("addShiftDate").value = GP_TIME.day();
+      document.getElementById("addShiftStart").value = now.hour + ":" + now.minute;
+      document.getElementById("addShiftEnd").value = "";
+      document.getElementById("addShiftBreak").value = "0";
       document.getElementById("addShiftReason").value = "";
       document.getElementById("addShiftLunchOut").value = "";
       document.getElementById("addShiftLunchBack").value = "";
@@ -2720,8 +2740,32 @@
       const start = document.getElementById("addShiftStart").value;
       const end = document.getElementById("addShiftEnd").value;
       const reason = document.getElementById("addShiftReason").value.trim();
-      const calculated = getPunchEditorResult("add");
       if (!empName || !date) return alert("Select an employee and work date before saving.");
+      if (!end) {
+        if (!activeUser?.perm_admin) return alert("Administrator access is required.");
+        if (!start || !GP_TIME.validDay(date)) return alert("Enter a valid Eastern work date and clock-in time.");
+        if (!reason || reason.length > 500) return alert("Enter an audit reason (1–500 characters).");
+        if (Number(document.getElementById("addShiftBreak").value || 0) !== 0 || document.getElementById("addShiftLunchOut").value || document.getElementById("addShiftLunchBack").value)
+          return alert("Clear the lunch fields in completed-shift mode first. For active shifts, use the live lunch controls.");
+        const matches = usersList.filter(u => u.employee_name === empName && u.active !== false && !u.archived_at);
+        if (matches.length !== 1 || !matches[0].auth_user_id) return alert("Select an unambiguous active employee with a linked login.");
+        button.disabled = true;
+        try {
+          requireManagementCloud();
+          const {data,error} = await supabaseClient.rpc("gp_admin_start_active_shift", {
+            p_employee_id: matches[0].auth_user_id, p_work_date: date, p_clock_in: start, p_reason: reason
+          });
+          if (error) throw error;
+          if (data?.ok !== true) throw new Error("The server did not confirm the active shift.");
+          document.getElementById("addMissingTimeCard").classList.add("hidden");
+          showToast(empName + " clocked in. Live shift and supervisor audit saved.");
+          await loadAdminData();
+        } catch(e) {
+          alert("Clock-in not confirmed: " + (e?.message || e) + ". Refresh Live Time Monitoring before retrying.");
+        } finally { button.disabled = false; }
+        return;
+      }
+      const calculated = getPunchEditorResult("add");
       if (calculated.error) return alert(calculated.error);
       if (!reason) return alert("Please enter an Audit Reason for manually adding this shift.");
       if(calculated.breakMinutes===0 && reason.length<10)
