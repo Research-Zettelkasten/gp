@@ -237,6 +237,7 @@
 <script src="gp-leave.js?v=20261202"></script>
 <style>
 .gp-leave-controls,.gp-leave-balances,.gp-leave-form{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:12px 0}.gp-leave-field{display:flex;flex-direction:column;gap:5px;flex:1 1 150px;min-width:0}.gp-leave-field input:not([type=checkbox]),.gp-leave-field select{width:100%;box-sizing:border-box}.gp-leave-field input[type=checkbox]{align-self:start;width:auto}.gp-leave-balance{flex:1 1 190px;border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-balance strong{font-size:21px}.gp-leave-form{border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-form h4{flex:0 0 100%;margin:0}.gp-leave-table{overflow-x:auto;margin:8px 0 18px}.gp-leave-table td{white-space:normal;min-width:80px}.gp-leave-table button{margin:2px}.gp-leave-panel p{font-size:12px;color:var(--muted)}
+.gp-leave-disclosure{margin-top:12px}.gp-leave-disclosure>summary{cursor:pointer;font-weight:800;padding:2px 0;color:inherit;line-height:1.5}.gp-leave-disclosure>summary:focus-visible{outline:2px solid currentColor;outline-offset:4px}.gp-leave-disclosure[open]>summary{padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:12px}#gpEmployeeLeave>.card-title{display:none}
 </style>
 </head>
 <body class="gp-app gp-auth-mode">
@@ -392,7 +393,6 @@
               <p id="gpPushStatus" role="status"></p>
             </div>
           </details>
-          <section id="gpEmployeeLeave" class="card gp-leave-panel" aria-label="My annual leave"></section>
           <!-- PANE 1: LIVE PUNCH CLOCK -->
           <div id="timeLivePane">
             <div class="card">
@@ -461,6 +461,10 @@
               <button type="button" id="btnClockIn" class="btn btn-green" onclick="clockInNow()">Clock In Now (Geotag Location)</button>
               <button type="button" id="btnClockOut" class="btn btn-red hidden" onclick="clockOutNow()">Clock Out & Sync Shift</button>
             </div>
+            <details id="gpEmployeeLeaveDisclosure" class="card gp-leave-disclosure">
+              <summary>My Sick &amp; Vacation Time</summary>
+              <section id="gpEmployeeLeave" class="gp-leave-panel" aria-label="My annual leave"></section>
+            </details>
           </div>
 
           <!-- PANE 3: PRIVATE ON-DEMAND PAY CALCULATOR -->
@@ -882,6 +886,7 @@
     window.logoutPortal = async function() {
       activeUser = null;
       document.getElementById("gpEmployeeLeave")?.replaceChildren();
+      document.getElementById("gpEmployeeLeaveDisclosure").open = false;
       employeeLunchRequests?.reset();
       document.getElementById("gpLiveLocation").hidden = true;
       if (liveInterval) clearInterval(liveInterval);
