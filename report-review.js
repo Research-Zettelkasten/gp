@@ -163,5 +163,15 @@ window.GPReportReview = (() => {
       }
     } catch { /* The report link remains available when the contextual preview is offline. */ }
   }
-  return { mount, preview };
+  async function currentInvoices(node, db, number) {
+    const token={};requests.set(node,token);node.textContent='Checking the latest invoice reports…';
+    try {
+      const res=await db.rpc('gp_callback_invoice_candidates',{p_quote:number});
+      if(requests.get(node)!==token)return;
+      if(res.error)throw res.error;
+      const rows=res.data||[];
+      node.textContent=rows.length ? 'Verify before calling. The same customer and total appear on '+rows.map(r=>r.report_sources+' invoice '+r.document+' ('+r.invoice_date+')').join(', ')+'.' : '';
+    } catch {if(requests.get(node)===token)node.textContent='Current invoice check unavailable. Verify job status in the source system.';}
+  }
+  return { mount, preview, currentInvoices };
 })();
