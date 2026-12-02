@@ -700,6 +700,10 @@
 <script src="gp-leave.js?v=20261202"></script>
 <style>
 .gp-leave-controls,.gp-leave-balances,.gp-leave-form{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:12px 0}.gp-leave-field{display:flex;flex-direction:column;gap:5px;flex:1 1 150px;min-width:0}.gp-leave-field input:not([type=checkbox]),.gp-leave-field select{width:100%;box-sizing:border-box}.gp-leave-field input[type=checkbox]{align-self:start;width:auto}.gp-leave-balance{flex:1 1 190px;border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-balance strong{font-size:21px}.gp-leave-form{border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-form h4{flex:0 0 100%;margin:0}.gp-leave-table{overflow-x:auto;margin:8px 0 18px}.gp-leave-table td{white-space:normal;min-width:80px}.gp-leave-table button{margin:2px}.gp-leave-panel p{font-size:12px;color:var(--muted)}
+.gp-people-disclosure>summary{cursor:pointer;font-size:15px;font-weight:800;line-height:1.5;color:inherit;padding:2px 0}
+.gp-people-disclosure>summary:focus-visible{outline:2px solid currentColor;outline-offset:4px}
+.gp-people-disclosure[open]>summary{padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:12px}
+#gpAdminLeave>.card-title{display:none}
 </style>
 </head>
 <body class="gp-app gp-admin-shell">
@@ -1062,8 +1066,8 @@
         </div>
       </div>
 
-      <div id="gpWidgetUserRoster" class="card gp-widget-section">
-        <div class="card-title">Employee Roster & Classification Directory</div>
+      <details id="gpWidgetUserRoster" class="card gp-widget-section gp-people-disclosure">
+        <summary>Employee Roster &amp; Classification Directory</summary>
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
           <small style="color:var(--muted);">Deactivate first, then Delete Login &amp; Archive to remove an inactive employee from the main roster without erasing their payroll or customer history.</small>
           <label style="display:flex;align-items:center;gap:7px;white-space:nowrap;font-weight:700;font-size:12px;">
@@ -1087,8 +1091,11 @@
             <tbody id="adminUsersTable"></tbody>
           </table>
         </div>
-      </div>
-      <section id="gpAdminLeave" class="card gp-leave-panel" style="order:99" aria-label="Annual leave management"></section>
+      </details>
+      <details id="gpAdminLeaveDisclosure" class="card gp-people-disclosure" style="order:99">
+        <summary>Sick &amp; Vacation Management</summary>
+        <section id="gpAdminLeave" class="gp-leave-panel" aria-label="Annual leave management"></section>
+      </details>
     </div>
 
     <!-- ====================================================================
