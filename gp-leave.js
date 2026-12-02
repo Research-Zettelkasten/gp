@@ -19,7 +19,7 @@ function mount({client,getUser,admin=false}){
  const status=el('p');status.setAttribute('role','status');host.append(status);
  const balance=el('div',null,'gp-leave-balances');host.append(balance);
  const tools=el('div');host.append(tools);
- let allowanceForm=null,allowType,allowHours,allowReason,allowDate;
+ let allowanceForm=null,allowType,allowHours,allowReason,allowDate,bonusForm,bonusHours,bonusReason,bonusPreview,bonusSave;
  function form(parent,heading){const f=el('form',null,'gp-leave-form');f.append(el('h4',heading));parent.append(f);return f;}
  function submit(f,label){const b=el('button',label,'btn btn-navy');b.type='submit';f.append(b);}
  function typeField(f){const s=field(f,'Leave type','select');types.forEach(t=>option(s,t,pretty(t)));return s;}
@@ -29,6 +29,13 @@ function mount({client,getUser,admin=false}){
   allowDate=field(allowanceForm,'Hours active from (override)','input',{type:'date',required:true});
   allowReason=field(allowanceForm,'Reason for allotment or adjustment','input',{required:true,maxLength:500});
   submit(allowanceForm,'Save annual allotment');
+  bonusForm=form(tools,'Grant extra vacation time');
+  bonusForm.append(el('p','Adds hours to the selected employee’s vacation allotment for this calendar year only, without changing the eligibility date or used hours.'));
+  bonusHours=field(bonusForm,'Extra vacation hours','input',{type:'number',min:.25,max:8784,step:.25,required:true});
+  bonusReason=field(bonusForm,'Reason for extra vacation','input',{required:true,maxLength:500});
+  bonusPreview=el('p');bonusPreview.style.flex='0 0 100%';bonusPreview.setAttribute('aria-live','polite');bonusForm.append(bonusPreview);
+  submit(bonusForm,'Grant Extra Vacation Time');bonusSave=bonusForm.querySelector('button[type=submit]');bonusSave.disabled=true;
+  bonusHours.addEventListener('input',previewBonus);
  }
  const requestForm=form(tools,admin?'Apply leave directly or enter a request':'Request sick or vacation time');
  const requestType=typeField(requestForm);
@@ -73,9 +80,10 @@ function mount({client,getUser,admin=false}){
    const [aa,rr]=await Promise.all([read(a),read(r)]);if(token!==generation||current()!==uid)return;allow=aa;requests=admin?rr.filter(r=>people.some(p=>String(p.id)===String(r.employee_id))):rr;render();if(admin)fillOverride();status.textContent='';
   }catch(e){if(token===generation){balance.replaceChildren();history.replaceChildren();status.textContent='Unable to load leave: '+e.message;}}
  }
- async function run(f){if(busy)return;busy=true;const uid=current();try{if(!uid)throw Error('Sign in again.');await f();if(current()===uid){await refresh();status.textContent='Saved. Leave records updated.';if(admin)window.dispatchEvent(new Event('gp-leave-changed'));}}catch(e){status.textContent='Not confirmed: '+e.message;}finally{busy=false;}}
- function fillOverride(){if(!admin)return;const a=allow.find(r=>String(r.employee_id)===selected()&&r.leave_type===allowType.value);const y=Number(year.value);allowHours.value=a?Number(a.hours):'';allowDate.value=a?.effective_date?.slice(0,4)===String(y)?a.effective_date:'';allowDate.min=y+'-01-01';allowDate.max=y+'-12-31';allowReason.value='';}
- if(admin){allowType.addEventListener('change',fillOverride);allowanceForm.addEventListener('submit',e=>{e.preventDefault();run(async()=>{if(!selected())throw Error('Select an employee.');const {error}=await client.from('gp_leave_allowances').upsert({employee_id:Number(selected()),leave_year:validateYear(),leave_type:allowType.value,hours:Number(allowHours.value),effective_date:allowDate.value,reason:allowReason.value.trim()},{onConflict:'employee_id,leave_year,leave_type'});if(error)throw Error(error.message);allowReason.value='';});});employee.addEventListener('change',()=>{render();fillOverride();});}
+ async function run(f){if(busy)return;busy=true;const uid=current();try{if(!uid)throw Error('Sign in again.');await f();if(current()===uid){await refresh();status.textContent='Saved. Leave records updated.';if(admin)window.dispatchEvent(new Event('gp-leave-changed'));}}catch(e){status.textContent='Not confirmed: '+e.message;}finally{busy=false;if(admin)previewBonus();}}
+ function previewBonus(){if(!admin)return;const a=allow.find(r=>String(r.employee_id)===selected()&&r.leave_type==='vacation');const extra=Number(bonusHours.value),y=Number(year.value);const valid=!!a?.effective_date&&a.effective_date<=y+'-12-31'&&Number.isFinite(extra)&&extra>0&&Number(a.hours)+extra<=8784;const used=requests.filter(r=>String(r.employee_id)===selected()&&r.leave_type==='vacation'&&r.status==='approved').reduce((n,r)=>n+Number(r.hours),0);bonusSave.disabled=!valid||busy;bonusPreview.textContent=!a?.effective_date||a.effective_date>y+'-12-31'?'No eligible vacation date this year. Use the annual allotment override for an explicit eligibility exception.':'Current annual allotment: '+num(a.hours)+' h · New allotment: '+num(Number(a.hours)+(Number.isFinite(extra)&&extra>0?extra:0))+' h · Remaining after approved leave: '+num(Number(a.hours)+(Number.isFinite(extra)&&extra>0?extra:0)-used)+' h · Eligible from '+a.effective_date;}
+ function fillOverride(){if(!admin)return;previewBonus();const a=allow.find(r=>String(r.employee_id)===selected()&&r.leave_type===allowType.value);const y=Number(year.value);allowHours.value=a?Number(a.hours):'';allowDate.value=a?.effective_date?.slice(0,4)===String(y)?a.effective_date:'';allowDate.min=y+'-01-01';allowDate.max=y+'-12-31';allowReason.value='';}
+ if(admin){bonusForm.addEventListener('submit',e=>{e.preventDefault();previewBonus();if(bonusSave.disabled)return;const id=selected(),y=validateYear(),a=allow.find(r=>String(r.employee_id)===id&&r.leave_type==='vacation'),h=Number(bonusHours.value),why=bonusReason.value.trim(),name=people.find(p=>String(p.id)===id)?.employee_name;if(!a||!why||!name)return;if(!confirm('Grant '+num(h)+' additional vacation hours to '+name+' for '+y+'?'))return;run(async()=>{const {data,error}=await client.rpc('gp_grant_extra_vacation',{p_employee_id:Number(id),p_year:y,p_hours:h,p_reason:why,p_expected_total:Number(a.hours)});if(error)throw Error(error.message);if(!data?.ok)throw Error('Grant was not confirmed.');bonusHours.value='';bonusReason.value='';});});allowType.addEventListener('change',fillOverride);allowanceForm.addEventListener('submit',e=>{e.preventDefault();run(async()=>{if(!selected())throw Error('Select an employee.');const {error}=await client.from('gp_leave_allowances').upsert({employee_id:Number(selected()),leave_year:validateYear(),leave_type:allowType.value,hours:Number(allowHours.value),effective_date:allowDate.value,reason:allowReason.value.trim()},{onConflict:'employee_id,leave_year,leave_type'});if(error)throw Error(error.message);allowReason.value='';});});employee.addEventListener('change',()=>{bonusHours.value='';bonusReason.value='';render();fillOverride();});}
  requestForm.addEventListener('submit',e=>{e.preventDefault();run(async()=>{
   const id=selected(),y=validateYear(),first=start.value,last=end.value||first;if(!id||!first||last<first||first.slice(0,4)!==String(y)||last.slice(0,4)!==String(y))throw Error('Select dates within the displayed calendar year. Split requests across years.');
   const h=Number(hours.value);if(!Number.isFinite(h)||h<=0||h>24)throw Error('Enter valid daily hours.');
