@@ -697,7 +697,7 @@
 <script src="gp-geolocation.js?v=1" defer></script>
 <script src="gp-location-requests.js?v=1" defer></script>
 <link rel="stylesheet" href="gp-location-requests.css?v=1">
-<script src="gp-leave.js?v=20261202d"></script>
+<script src="gp-leave.js?v=20261202e"></script>
 <style>
 .gp-leave-controls,.gp-leave-balances,.gp-leave-form{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:12px 0}.gp-leave-field{display:flex;flex-direction:column;gap:5px;flex:1 1 150px;min-width:0}.gp-leave-field input:not([type=checkbox]),.gp-leave-field select{width:100%;box-sizing:border-box}.gp-leave-field input[type=checkbox]{align-self:start;width:auto}.gp-leave-balance{flex:1 1 190px;border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-balance strong{font-size:21px}.gp-leave-form{border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-form h4{flex:0 0 100%;margin:0}.gp-leave-table{overflow-x:auto;margin:8px 0 18px}.gp-leave-table td{white-space:normal;min-width:80px}.gp-leave-table button{margin:2px}.gp-leave-panel p{font-size:12px;color:var(--muted)}
 .gp-people-disclosure>summary{cursor:pointer;font-size:15px;font-weight:800;line-height:1.5;color:inherit;padding:2px 0}
@@ -1312,6 +1312,7 @@
       </div>
 
       <!-- PAYROLL HOURS & CLASSIFICATION SUMMARY TABLE -->
+      <section id="gpWeeklyLeave" class="card gp-leave-panel" aria-label="Weekly approved leave"></section>
       <div id="gpWidgetPayroll" class="card gp-widget-section">
         <div class="card-title">
           <span>Employee Payroll Hours & Overtime Breakdown</span>
@@ -1978,11 +1979,12 @@
       renderChangedMarkup("gpPayrollWeekSummary",`<span><b>${shifts.length}</b> recorded shifts</span><span><b>${people}</b> employees</span><span><b>${format00(hours)}</b> paid hours</span><span><b>${exceptions}</b> lunch exceptions in this week</span>${unmatched?`<span class="gp-week-warning"><b>${unmatched}</b> unmatched employee shifts — review names</span>`:""}${possibleDuplicates?`<span class="gp-week-warning"><b>${possibleDuplicates}</b> possible duplicate shifts — review entries</span>`:""}${overnightBoundary?`<span class="gp-week-warning"><b>${overnightBoundary}</b> Sunday overnight shift(s) — payroll boundary review required</span>`:""}`);
       const badge=document.getElementById("payrollWeekHeaderBadge");if(badge)badge.textContent=w.label;
     }
+    let gpWeeklyLeave=null;
     window.choosePayrollWeek=function(date){
       if(!GP_PAYROLL_WEEKS.validDate(date))return;
       const monday=GP_PAYROLL_WEEKS.monday(date);
       if(monday>GP_PAYROLL_WEEKS.monday(GP_PAYROLL_WEEKS.today()))return;
-      payrollWeekMonday=monday;GP_PAYROLL_WEEKS.saveWeek(monday);renderAdminUI();
+      payrollWeekMonday=monday;GP_PAYROLL_WEEKS.saveWeek(monday);renderAdminUI();gpWeeklyLeave?.refresh();
       if(currentModalEmployeeName && !document.getElementById("employeeBreakdownModal")?.classList.contains("hidden"))openEmployeeBreakdownModal(currentModalEmployeeName);
     };
     window.changePayrollWeek=function(weeks){
@@ -3229,6 +3231,8 @@
       window.GP_ANNOUNCEMENTS.mount(supabaseClient, true)?.();
       GP_LOCATION_REQUESTS.mountAdmin({client:supabaseClient, getUser:()=>activeUser});
       window.GP_LEAVE?.mount({client:supabaseClient,getUser:()=>activeUser,admin:true});
+      gpWeeklyLeave=window.GP_LEAVE?.mountWeekly({client:supabaseClient,getUser:()=>activeUser,getWeek:()=>payrollWeekMonday});
+      gpWeeklyLeave?.refresh();
       document.getElementById("gpWidgetUserRoster").addEventListener("toggle",e=>{if(!e.currentTarget.open)document.getElementById("gpInactiveRosterDisclosure").open=false;});
       startAdminLiveSync();
     });
