@@ -89,7 +89,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await page.locator('#queueEvidence').selectOption('verified');assert.match(await page.locator('#queueCount').textContent(),/1 invoices/);
  assert.equal(await page.locator('#queueList button[data-case-id]').count(),0,'closed customers do not build invoice tables');
  await page.locator('.col-customer summary').click();await page.getByRole('button',{name:'Review invoice',exact:true}).click();
- await page.locator('#caseSourceEvidence').getByText('Paid',{exact:true}).waitFor({state:'attached'});
+ await page.locator('#caseSourceEvidence .col-source-field').filter({hasText:/ar paid\s*Paid/i}).first().waitFor({state:'attached'});
  assert.equal(await page.locator('#exportCaseEvidence').isEnabled(),true,'full raw evidence is available on demand');
  await page.locator('#clearVerifiedForm').waitFor({state:'visible'});await page.locator('#clearVerifiedNote').fill('Confirmed payment and zero balance in Invoice List.');await page.getByRole('button',{name:'Archive verified settlement'}).click();await page.locator('#caseOverlay').waitFor({state:'hidden'});assert.match(await page.locator('#colMessage').textContent(),/archived/);
  await page.getByRole('link',{name:'Notes Registry',exact:true}).click();await page.locator('#notesCount').filter({hasText:'matching records'}).waitFor();
