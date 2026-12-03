@@ -21,6 +21,7 @@ const mock=`(()=>{
  collection_account_notes:[{id:1,customer_name:'Example Customer',normalized_customer:'EXAMPLE CUSTOMER',category:'instructions',subject:'AP instructions',note:'Email statements to the verified AP contact.',recorded_by:uid,created_at:'2026-11-18T14:00:00Z'}],
  gp_report_batches:[{id:'fixture-batch',label:'December report',as_of:'2026-12-02'}],
  gp_report_queue:[{id:701,batch_id:'fixture-batch',section:'ar',priority:1,customer:'Example Customer',doc:'100',finding:'QBO zero; Quest positive',balance:50,qbo_balance:0,outcome:'pending',revision:0,payment_candidate:true}],
+ gp_quest_invoice_identity:[{legacy_id:'former-100',legacy_linked_to:'case1',match_kind:'matched',invoice_number:'100',invoice_date:'2026-01-01',original_amount:50,quest_customer:'Example Customer',qbo_customer:'Example Customer',quest_account:'SYN100'}],
  gp_report_decisions:[],
  outstanding_quotes:[{quote_number:101,customer_name:'Example Customer',quote_date:'11/01/2026',status:'open',total:50,module:'Auto',parts:[],original_csr:'Fixture Admin',call_data:{}}],quote_competitors:[],quote_customer_exemptions:[]};
  function from(table){let filters=[],offset=0,end=499,insert=null;
@@ -75,6 +76,10 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await page.locator('#collectionReportReview').getByRole('heading', {name:'Report review'}).waitFor();
  await page.getByRole('link', {name:'Collection Queue', exact:true}).click();
  await page.locator('#queueSource').selectOption('glassquest');assert.match(await page.locator('#queueCount').textContent(),/2 invoices/);
+ await page.locator('#queueIdentity').selectOption('matched');await page.locator('#queueSearch').fill('$50.00');assert.match(await page.locator('#queueCount').textContent(),/1 invoices/);
+ await page.locator('#queueSearch').fill('$51.00');assert.match(await page.locator('#queueCount').textContent(),/0 invoices/);
+ await page.locator('#queueSearch').fill('SYN100');assert.match(await page.locator('#queueCount').textContent(),/1 invoices/);
+ await page.locator('#resetFilters').click();
  await page.locator('#queueEvidence').selectOption('verified');assert.match(await page.locator('#queueCount').textContent(),/1 invoices/);
  await page.locator('.col-customer summary').click();await page.getByRole('button',{name:'Review invoice',exact:true}).click();
  await page.locator('#clearVerifiedForm').waitFor({state:'visible'});await page.locator('#clearVerifiedNote').fill('Confirmed payment and zero balance in Invoice List.');await page.getByRole('button',{name:'Archive verified settlement'}).click();await page.locator('#caseOverlay').waitFor({state:'hidden'});assert.match(await page.locator('#colMessage').textContent(),/archived/);

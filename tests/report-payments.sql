@@ -17,9 +17,11 @@ insert into public.collection_source_rows(import_id,source,external_key,case_key
  values(:'inv','qbo','q710','INV|SAMPLE CUSTOMER|INV710','Sample Customer','SAMPLE CUSTOMER','INV710','invoice','2026-11-27',100,0,'{"balance_present":true}');
 -- Verification history may include a zero row without a pre-existing case.
 update public.collection_imports set completed_at=now(),status='complete',row_count=1 where id=:'inv';
-select public.gp_collections_begin_snapshot('glassquest','baseline.xlsx','2026-11-27','legacy_baseline','unknown',md5('qa-quest')||md5('qa-quest'),1) as old \gset
+select public.gp_collections_begin_snapshot('glassquest','baseline.xlsx','2026-11-27','legacy_baseline','unknown',md5('qa-quest')||md5('qa-quest'),5) as old \gset
 insert into public.collection_source_rows(import_id,source,external_key,case_key,customer_name,normalized_customer,invoice_number,transaction_type,transaction_date,original_amount,open_balance,raw)
  values(:'old','glassquest','g710','GQ|INV710','Unidentified legacy account','UNIDENTIFIED','INV710','invoice','2026-11-27',100,100,'{"balance_present":true,"customer_missing":true}');
+insert into public.collection_source_rows(import_id,source,external_key,case_key,customer_name,normalized_customer,invoice_number,transaction_type,transaction_date,original_amount,open_balance,raw)
+ select :'old','glassquest',doc,'GQ|'||doc,'Unnamed','UNNAMED',doc,'invoice','2026-11-01',100,75,'{"customer_missing":true,"balance_present":true}' from (values('INV901'),('INV902'),('INV903'),('INV904')) s(doc);
 select public.gp_collections_commit_snapshot(:'old');
 insert into public.gp_report_batches(as_of,label,published_at) values('2026-11-28','First fixture',now()-interval '1 hour') returning id as batch \gset
 insert into public.gp_report_review_items(batch_id,section,source_key,origin,doc,customer,doc_date,original,balance,qbo_balance,finding,priority)
@@ -75,3 +77,5 @@ select set_config('request.jwt.claim.sub','44444444-4444-4444-8444-444444444444'
 set role authenticated;
 select pg_temp.expect_error('select public.gp_callback_board_matches(array[70101]::bigint[])','Quote Callback permission required');
 reset role;
+
+\ir quest-invoice-identity.sql
