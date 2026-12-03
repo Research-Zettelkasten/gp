@@ -54,3 +54,9 @@ test('one invoice with repeated parts, distinct quantities and credit exclusion'
  q[0].qty=1;assert.equal(jobMatch.compareLines(q,docs[0].parts)[0].result,'Quantity differs');
  assert.throws(()=>jobMatch.parse([header,row,[...row.slice(0,3),'41',...row.slice(4)]],'active'),/Conflicting/);
 });
+test('matches a unique description if a part number is missing and holds conflicting codes apart',()=>{
+ const left=[{part:'A1',desc:'Side glass',qty:1,total:48,dimension:'12x18'}],right=[{desc:'Side glass',qty:1,total:48}];
+ const m=jobMatch.compareLines(left,right);assert.equal(m.length,1);assert.equal(m[0].shared,true);assert.match(m[0].result,/dimension unavailable/);
+ assert.ok(jobMatch.compareLines(left,[{...right[0],part:'A2'}]).every(l=>!l.shared));
+ assert.ok(jobMatch.compareLines([...left,{...left[0],dimension:'15x20'}],right).every(l=>!l.shared));
+});

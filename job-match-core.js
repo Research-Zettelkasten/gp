@@ -41,7 +41,7 @@
   const d=new Date(iso+'T12:00:00Z');return /^\d{4}-\d{2}-\d{2}$/.test(iso)&&Number.isFinite(+d)&&d.toISOString().startsWith(iso)?iso:null;
  }
  function parse(rows,kind){
-  const keys=kind==='order'?['order','order number','wo','work order']:kind==='quote'?['quote','quote number']:['inv','invoice','invoice number','inv number','num'];
+  const keys=kind==='order'?['order','order number','wo','work order']:kind==='quote'?['quote','quote number']:['inv','invoice','invoice number','inv number','inv no','invoice no','num'];
   const start=rows.slice(0,40).findIndex(row=>row.some(h=>keys.includes(norm(h)))&&row.some(h=>['customer','customer name','customer full name','name'].includes(norm(h))));
   if(start<0)throw Error('Document number and customer headings are missing. Check the report type or export Invoice Detail with column headings.');
   const head=rows[start].map(norm),map=new Map();let skipped=0;
@@ -55,35 +55,51 @@
    }
    if(!doc&&!customer&&!get('total','amount','part','desc'))continue;
    if(!doc&&row.some(v=>/^total(?:\s|$)/i.test(clean(v))))continue;
-   const date=day(get(kind==='quote'?'quote date':kind==='order'?'order date':'invoice date','date','transaction date'));
+   const date=day(get(kind==='quote'?'quote date':kind==='order'?'order date':'invoice date','date','transaction date','convert date','sold date'));
    if(!doc||!customer||!date)throw Error('Check the document number, customer and date on row '+(start+i+2)+'.');
-   const total=numeric(get('total','amount','invoice total'),'document total'),store=get('store number','store','store full name');
-   const reference=kind==='quote'?get('inv','invoice number'):get('quote','quote number');
+   const total=numeric(get('total','amount','invoice total','total amount'),'document total'),store=get('store number','store','store full name');
+   const reference=kind==='quote'?get('inv','invoice number'):get('quote','quote number','quote no');
    const key=JSON.stringify([store,doc,norm(customer),date]);
    if(!map.has(key))map.set(key,{doc,customer,day:date,total,store,reference,parts:[]});
    const d=map.get(key);
    if(d.total!==total||d.reference!==reference)throw Error('Conflicting totals or references on '+doc+'.');
-   const part=get('part','part number','sku','item code'),desc=get('desc','description','item','product service'),dimension=get('dimension');
+   const part=get('part','part number','sku','item code','item number'),desc=get('desc','description','part description','item','product service'),dimension=get('dimension');
    if(part||desc)d.parts.push({part,desc,dimension,qty:numeric(get('qty','quantity'),'quantity'),total:numeric(get('part total','line total'),'line amount')});
   }
   if(!map.size)throw Error('No documents were found in this file.');
   return {docs:[...map.values()],skipped};
  }
  function compareLines(left,right){
-  const group=rows=>{const m=new Map();for(const p of rows||[]){
-   const code=norm(p.part),desc=norm(p.desc);if(!code&&!desc)continue;
-   const k=JSON.stringify([code,desc&&!code?desc:'',norm(p.dimension)]),v=m.get(k)||{label:[p.part,p.desc,p.dimension].filter(Boolean).join(' · '),qty:0,amount:0};
-   v.qty=v.qty==null||p.qty==null?null:v.qty+Number(p.qty);
-   v.amount=v.amount==null||p.total==null?null:v.amount+Number(p.total);m.set(k,v);
-  }return m;};
-  const a=group(left),b=group(right),lines=[];
-  for(const k of new Set([...a.keys(),...b.keys()])){
-   const x=a.get(k),y=b.get(k);let result;
+  const group=rows=>{
+   const m=new Map();
+   for(const p of rows||[]){
+    const code=norm(p.part),desc=norm(p.desc),dim=norm(p.dimension);if(!code&&!desc)continue;
+    const k=JSON.stringify([code,code?'':desc,dim]);
+    const v=m.get(k)||{code,desc,dim,label:[p.part,p.desc,p.dimension].filter(Boolean).join(' · '),qty:0,amount:0};
+    v.qty=v.qty==null||p.qty==null?null:v.qty+Number(p.qty);
+    v.amount=v.amount==null||p.total==null?null:v.amount+Number(p.total);m.set(k,v);
+   }
+   return m;
+  };
+  const a=group(left),b=group(right),pairs=[],lines=[];
+  for(const [k,x] of a){if(b.has(k)){pairs.push([x,b.get(k)]);a.delete(k);b.delete(k);}}
+  const compatible=(x,y)=>(!x.dim||!y.dim||x.dim===y.dim)&&
+   (x.code&&y.code?x.code===y.code:x.desc&&x.desc===y.desc);
+  for(const [k,x] of a){
+   const candidates=[...b].filter(([,y])=>compatible(x,y));
+   if(candidates.length!==1)continue;
+   const [id,y]=candidates[0];
+   if([...a.values()].filter(other=>compatible(other,y)).length!==1)continue;
+   pairs.push([x,y]);a.delete(k);b.delete(id);
+  }
+  for(const x of a.values())pairs.push([x,null]);for(const y of b.values())pairs.push([null,y]);
+  for(const [x,y] of pairs){let result;
    if(!x)result='Invoice only';else if(!y)result='Quote only';
    else if(x.qty==null||y.qty==null)result='Item matches · quantity unavailable';
    else if(Math.abs(x.qty-y.qty)>0.00001)result='Quantity differs';
    else if(x.amount==null||y.amount==null)result='Item and quantity match · amount unavailable';
    else result=Math.round(x.amount*100)===Math.round(y.amount*100)?'Item, quantity and amount match':'Line amount differs';
+   if(x&&y&&x.dim!==y.dim)result+=' · dimension unavailable on one document';
    lines.push({label:(x||y).label,x,y,result,shared:!!(x&&y)});
   }return lines;
  }

@@ -7,8 +7,14 @@ window.GPJobReview=(()=>{
  let db,quotes=[],docs=[],catalogQuotes=[],selected=null,pending=null,loaded=false,bound=false,busy=false,page=0,seq=0,parseSeq=0;
  const key=q=>JSON.stringify([q.store||'',q.doc,M.norm(q.customer),q.day]);
  function prepareQuotes(){
-  const map=new Map();for(const q of quotes)map.set(key(q),q);
-  for(const q of docs.filter(d=>d.family==='quote'))map.set(key(q),q);
+  const map=new Map(),imports=docs.filter(d=>d.family==='quote'),refs=new Map();
+  const identity=q=>JSON.stringify([q.doc,M.norm(q.customer),q.day,q.total==null?null:Number(q.total)]);
+  for(const d of imports){const k=identity(d);refs.set(k,refs.has(k)?null:d);map.set(key(d),d);}
+  for(const q of quotes){
+   const imported=refs.get(identity(q));
+   if(imported){if(selected&&key(selected)===key(q))selected=imported;}
+   else map.set(key(q),q);
+  }
   catalogQuotes=[...map.values()].sort((a,b)=>a.customer.localeCompare(b.customer)||b.day?.localeCompare(a.day||'')||0);
   if(selected)selected=map.get(key(selected))||selected;
   fillQuotes();
