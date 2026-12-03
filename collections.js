@@ -9,14 +9,16 @@ const I = window.GPCollectionIntelligence;
 const $ = id => document.getElementById(id);
 const safe = value => GP.escapeHtml(value);
 const BUSINESS_TZ = 'America/New_York';
-const easternParts = value => Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:BUSINESS_TZ,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(value).filter(p=>p.type!=='literal').map(p=>[p.type,p.value]));
+const easternClock = new Intl.DateTimeFormat('en-US',{timeZone:BUSINESS_TZ,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const currency = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+const easternParts = value => Object.fromEntries(easternClock.formatToParts(value).filter(p=>p.type!=='literal').map(p=>[p.type,p.value]));
 const localDay = () => {const p=easternParts(new Date());return `${p.year}-${p.month}-${p.day}`;};
-const dollars = n => n === null || n === undefined ? '—' : new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(Number(n)||0);
+const dollars = n => n === null || n === undefined ? '—' : currency.format(Number(n)||0);
 const formatDate = d => d ? new Date(`${String(d).slice(0,10)}T12:00:00`).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '—';
 const relative = d => d ? new Date(d).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '—';
 const activeStatuses = new Set(['open','contacted','promise','disputed']);
 const readableStatus = s => ({open:'Open',contacted:'Contacted',promise:'Promise to pay',disputed:'Disputed',resolved_pending:'Accounting follow-up',reconciled:'Reconciled'})[s]||s;
-const state={profile:null, authId:null, cases:[],imports:[],credits:[],staff:[],todayActions:[],todayAccountNotes:[],currentCase:null,currentEvidence:[],historicalEvidence:[],currentActivities:[],currentAccountNotes:[],evidence:[],index:null,assessment:new Map(),registry:[],notesShown:100,pendingImport:null,loadToken:0,reconciliationRuns:[],shown:100,tab:'queue',busy:false,day:null,channel:null};
+const state={profile:null, authId:null, cases:[],imports:[],credits:[],staff:[],todayActions:[],todayAccountNotes:[],currentCase:null,currentEvidence:[],historicalEvidence:[],currentActivities:[],currentAccountNotes:[],index:null,assessment:new Map(),registry:[],notesShown:100,pendingImport:null,reconciliationRuns:[],shown:100,tab:'queue',busy:false,day:null,channel:null};
 function message(text,isError=false){const el=$('colMessage');el.textContent=text||'';el.classList.toggle('error',!!isError);const dialog=$('caseMessage');if(dialog&&state.currentCase){dialog.textContent=text||'';dialog.classList.toggle('error',!!isError);}}
 function setLoading(text){$('syncStatus').textContent=text;}
 function exceptionDiff(c){const a=assessment(c);return a.mainstreet&&a.qbo?+(Number(a.mainstreet.open_balance)-Number(a.qbo.open_balance)).toFixed(2):null;}
@@ -44,23 +46,52 @@ function applyTab(name, reportDoc){state.tab=name;
   if(reportDoc) reportReview().searchDoc(reportDoc);
   else reportReview().load();
  }
-document.querySelectorAll('.col-tab').forEach(b=>{const current=b.dataset.tab===name;b.classList.toggle('active',current);b.setAttribute('aria-selected',String(current));});document.querySelectorAll('[data-pane]').forEach(e=>e.classList.toggle('hidden',e.dataset.pane!==name));if(name==='closeout')loadCloseout().catch(showFailure);if(name==='reconcile')renderReconciliation();if(name==='queue')renderQueue();if(name==='notes')loadRegistry().catch(showFailure);}
+document.querySelectorAll('.col-tab').forEach(b=>{const current=b.dataset.tab===name;b.classList.toggle('active',current);b.setAttribute('aria-selected',String(current));});document.querySelectorAll('[data-pane]').forEach(e=>e.classList.toggle('hidden',e.dataset.pane!==name));if(name==='closeout')loadCloseout().catch(showFailure);if(name==='reconcile'){renderReconciliation();renderAutomaticReview();}if(name==='imports')renderImportHistory();if(name==='queue')renderQueue();if(name==='notes')loadRegistry().catch(showFailure);}
 function showFailure(e){message(e?.code==='42703'||e?.code==='PGRST202'?'Install the Collections intelligence SQL migration before using this update.':(e?.message||'Something went wrong loading Collections.'),true);setLoading('Unable to sync');}
 async function fetchAll(base,pageSize=500,max=10000){const all=[];for(let i=0;i<max;i+=pageSize){const {data,error}=await base.range(i,i+pageSize-1);if(error)throw error;all.push(...(data||[]));if(!data||data.length<pageSize)break;}if(all.length>=max)throw Error('This dataset exceeds the supported loading limit. No incomplete comparison was shown. Contact your administrator.');return all;}
-async function loadAll(){
- if(!state.profile)return;const token=++state.loadToken;setLoading('Reading report evidence…');
- const [cases,imports,identities]=await Promise.all([
-  fetchAll(supabaseClient.from('collection_cases').select('*').order('created_at',{ascending:false}),500,30000),
-  fetchAll(supabaseClient.from('collection_imports').select('*').order('created_at',{ascending:false}),500,30000),
-  fetchAll(supabaseClient.from('gp_quest_invoice_identity').select('*').order('legacy_id'),500,30000)
+// Read the compact invoice evidence for the queue. The case dialog fetches the original fields.
+const queueEvidenceFields='import_id,source,case_key,customer_name,customer_id,customer_identity_verified,invoice_number,transaction_date,transaction_type,original_amount,open_balance,balance_present:raw->balance_present';
+async function readQueueEvidence(imports){
+ const ids=I.selectedImports(imports).map(i=>i.id);
+ if(!ids.length)return [];
+ return fetchAll(supabaseClient.from('collection_source_rows').select(queueEvidenceFields).in('import_id',ids).order('id'),500,180000);
+}
+let refreshWork=null, refreshAgain=false, liveTimer=null;
+function loadAll(){
+ if(!state.profile)return Promise.resolve();
+ clearTimeout(liveTimer);liveTimer=null;
+ if(refreshWork){refreshAgain=true;return refreshWork;}
+ refreshWork=(async()=>{
+  try{
+   do{
+    refreshAgain=false;
+    try{await readCollections();}
+    catch(error){if(!refreshAgain)throw error;}
+   }while(refreshAgain);
+  }finally{refreshWork=null;}
+ })();
+ return refreshWork;
+}
+function queueLiveRefresh(){
+ if(liveTimer===null)liveTimer=setTimeout(()=>loadAll().catch(showFailure),300);
+}
+async function readCollections(){
+ setLoading('Reading report evidence…');
+ const importsRead=fetchAll(supabaseClient.from('collection_imports').select('*').order('created_at',{ascending:false}).order('id'),500,30000);
+ const [cases,imports,identities,evidence,runs]=await Promise.all([
+  fetchAll(supabaseClient.from('collection_cases').select('*').order('created_at',{ascending:false}).order('id'),500,30000),
+  importsRead,
+  fetchAll(supabaseClient.from('gp_quest_invoice_identity').select('*').order('legacy_id'),500,30000),
+  importsRead.then(readQueueEvidence),
+  supabaseClient.from('gp_collection_reconciliation_runs').select('review_details').order('created_at',{ascending:false}).limit(10)
  ]);
- const chosen=I.selectedImports(imports),ids=chosen.map(i=>i.id);
- const evidence=ids.length?await fetchAll(supabaseClient.from('collection_source_rows').select('*').in('import_id',ids).order('id'),500,180000):[];
- if(token!==state.loadToken)return;
+ if(runs.error&&!['42P01','PGRST205'].includes(runs.error.code))throw runs.error;
+ const chosen=I.selectedImports(imports);
  const byCase=new Map(identities.map(row=>[row.legacy_linked_to||row.legacy_id,row]));
  for(const c of cases)c.invoice_identity=byCase.get(c.id);
- state.cases=cases;state.imports=I.newest(imports).concat(imports.filter(i=>i.status!=='complete'));state.evidence=evidence;state.index=I.evidenceIndex(imports,evidence);
- state.assessment=new Map(cases.map(c=>[c.id,I.assess(c,state.index,localDay())]));
+ state.cases=cases;state.imports=I.newest(imports).concat(imports.filter(i=>i.status!=='complete'));state.index=I.evidenceIndex(imports,evidence);
+ const today=localDay();
+ state.assessment=new Map(cases.map(c=>[c.id,I.assess(c,state.index,today)]));
  const latestQbo=chosen.find(i=>i.source==='qbo'&&I.kind(i)==='open_invoices')||chosen.find(i=>i.source==='qbo'&&I.kind(i)==='legacy');
  const aging=chosen.find(i=>i.source==='qbo'&&I.kind(i)==='open_invoices');
  const agingRows=aging?evidence.filter(r=>r.import_id===aging.id):[];
@@ -74,12 +105,15 @@ async function loadAll(){
  }
  $('queueAging').disabled=!aging;if(!aging)$('queueAging').value='all';
  state.credits=evidence.filter(r=>r.import_id===latestQbo?.id&&Number(r.open_balance)<0);
- const runs=await supabaseClient.from('gp_collection_reconciliation_runs').select('*').order('created_at',{ascending:false}).limit(10);if(runs.error&&!['42P01','PGRST205'].includes(runs.error.code))throw runs.error;state.reconciliationRuns=runs.data||[];
- renderMetrics();renderQueue();renderReconciliation();renderImportHistory();renderFreshness();renderAutomaticReview();
+ state.reconciliationRuns=runs.data||[];
+ renderMetrics();renderFreshness();renderLegacyProgress();
+ if(state.tab==='queue')renderQueue();
+ if(state.tab==='reconcile'){renderReconciliation();renderAutomaticReview();}
+ if(state.tab==='imports')renderImportHistory();
  if(state.tab==='closeout')await loadCloseout();if(state.tab==='notes')await loadRegistry();
  setLoading(`${cases.filter(c=>!c.legacy_linked_to).length.toLocaleString()} tracked invoices · reports loaded`);
 }
-function renderMetrics(){const active=state.cases.filter(c=>!c.legacy_linked_to&&((activeStatuses.has(c.status)&&caseValue(c)>0.005)||assessment(c).reappeared));
+function renderMetrics(){const today=localDay();const active=state.cases.filter(c=>!c.legacy_linked_to&&((activeStatuses.has(c.status)&&caseValue(c)>0.005)||assessment(c).reappeared));
  const {report,invoices,net,gross}=state.aging;
  $('qboNet').textContent=report?dollars(net/100):'—';
  $('qboNetDate').textContent=report?'Aging export · '+formatDate(report.report_as_of)+(report.report_scope==='partial'?' · partial coverage':''):'Import a QBO A/R Aging Detail report';
@@ -87,10 +121,10 @@ function renderMetrics(){const active=state.cases.filter(c=>!c.legacy_linked_to&
  const outside=active.filter(c=>!invoices.has(c.case_key)).reduce((s,c)=>s+Math.round(caseValue(c)*100),0);
  $('qboBridge').textContent=report?'The aging export has '+dollars(gross/100)+' in invoice balances and '+dollars((net-gross)/100)+' in other transactions, for net A/R of '+dollars(net/100)+'. The active queue retains '+dollars(outside/100)+' on cases outside this export. For invoices in the export, the difference between tracked and aging balances is '+dollars((tracked-outside-gross)/100)+'. Total difference: '+dollars((tracked-net)/100)+'.':'Import QBO A/R Aging Detail to compare the queue with the ledger.';
  $('metricCases').textContent=active.length.toLocaleString();$('metricBalance').textContent=dollars(active.reduce((s,c)=>s+caseValue(c),0));
- $('metricFollowups').textContent=state.cases.filter(c=>activeStatuses.has(c.status)&&c.next_follow_up&&c.next_follow_up<=localDay()).length.toLocaleString();
+ $('metricFollowups').textContent=state.cases.filter(c=>activeStatuses.has(c.status)&&c.next_follow_up&&c.next_follow_up<=today).length.toLocaleString();
  $('metricPending').textContent=state.cases.filter(c=>pendingSystems(c).length>0).length.toLocaleString();}
 function queueFilters(){return{search:$('queueSearch').value,identity:$('queueIdentity').value,source:$('queueSource').value,status:$('queueStatus').value,evidence:$('queueEvidence').value,age:$('queueAge').value,followup:$('queueFollowup').value,assignee:$('queueAssignee').value,min:$('queueMin').value,max:$('queueMax').value};}
-function filterCases(){const f=queueFilters(),priority=$('queuePriority').value;const aging=$('queueAging').value;return casesSorted(state.cases.filter(c=>(aging==='all'||(aging==='inside')===state.aging?.invoices.has(c.case_key))&&I.filterCase(c,assessment(c),f,localDay(),state.authId)&&(priority==='all'||casePriority(c)===priority)));}
+function filterCases(today=localDay()){const f=queueFilters(),priority=$('queuePriority').value;const aging=$('queueAging').value;return casesSorted(state.cases.filter(c=>(aging==='all'||(aging==='inside')===state.aging?.invoices.has(c.case_key))&&I.filterCase(c,assessment(c),f,today,state.authId)&&(priority==='all'||casePriority(c)===priority)));}
 const identityLabels={
  matched:'GlassQuest and QBO match',review:'Conflicting or ambiguous identity',quest_only:'Named GlassQuest invoice only',
  qbo_only:'QBO candidate only',unidentified:'No named match'
@@ -105,18 +139,26 @@ function identitySummary(c){
   proof.qbo_customer&&'QuickBooks: '+proof.qbo_customer].filter(Boolean).join(' · ');
 }
 function renderQueue(){
- const records=filterCases(),groups=new Map();for(const c of records){const name=queueCustomer(c);const customer=C.name(name);if(!groups.has(customer))groups.set(customer,{customer:name,cases:[]});groups.get(customer).cases.push(c);}
+ const today=localDay(),records=filterCases(today),groups=new Map();for(const c of records){const name=queueCustomer(c);const customer=C.name(name);if(!groups.has(customer))groups.set(customer,{customer:name,cases:[]});groups.get(customer).cases.push(c);}
  const selected=[...groups.values()].slice(0,state.shown);
  $('queueCount').textContent=`${groups.size.toLocaleString()} customers · ${records.length.toLocaleString()} invoices`;
  $('filterSummary').textContent=`Filtered tracked balance: ${dollars(records.reduce((s,c)=>s+caseValue(c),0))}. Amounts retain historical evidence until verified.`;
  $('queueList').innerHTML=selected.length?selected.map(g=>{
-  const total=g.cases.reduce((s,c)=>s+caseValue(c),0),due=g.cases.filter(c=>c.next_follow_up&&c.next_follow_up<=localDay()).length;
-  return `<details class="col-customer"><summary><div><div class="col-customer-name">${safe(g.customer)}</div><div class="col-customer-detail">${g.cases.length} invoice${g.cases.length===1?'':'s'}${due?` · ${due} follow-up${due===1?'':'s'} due`:''}</div></div><div class="col-customer-totals"><strong>${safe(dollars(total))}</strong><span aria-hidden="true">⌄</span></div></summary><div class="col-table-wrap"><table><thead><tr><th>Invoice / age</th><th>Source balances</th><th>Evidence / freshness</th><th>Work status</th><th>Follow-up</th><th>Action</th></tr></thead><tbody>${g.cases.map(c=>{
-   const a=assessment(c);return `<tr><td><strong>${safe(c.invoice_number||'Unnumbered')}</strong><small class="col-cell-detail">${a.age===null?'Date unavailable':a.age+' days old'} · ${safe(casePriority(c))}</small></td><td>${a.sources.map(src=>`<span class="col-source-balance">${safe(sourceName(src))} <b>${safe(dollars(a[src]?.open_balance))}</b></span>`).join('')}</td><td><span class="col-badge ${safe(a.category)}">${safe(a.label)}</span>${c.invoice_identity?`<small class="col-cell-detail">${safe(identitySummary(c))}</small>`:''}<small class="col-cell-detail">Report: ${safe(formatDate(a.lastReport))}${a.reportAge>7?' · stale: '+a.reportAge+' days':''}</small></td><td>${safe(readableStatus(c.status))}${a.reappeared?'<small class="col-cell-detail">Reopen and investigate</small>':''}</td><td>${safe(formatDate(c.next_follow_up))}</td><td><button type="button" class="col-open-case" data-case-id="${safe(c.id)}">Review invoice</button></td></tr>`;
-  }).join('')}</tbody></table></div></details>`;
+  const total=g.cases.reduce((s,c)=>s+caseValue(c),0),due=g.cases.filter(c=>c.next_follow_up&&c.next_follow_up<=today).length;
+  return `<details class="col-customer"><summary><div><div class="col-customer-name">${safe(g.customer)}</div><div class="col-customer-detail">${g.cases.length} invoice${g.cases.length===1?'':'s'}${due?` · ${due} follow-up${due===1?'':'s'} due`:''}</div></div><div class="col-customer-totals"><strong>${safe(dollars(total))}</strong><span aria-hidden="true">⌄</span></div></summary><div class="col-invoices"></div></details>`;
  }).join(''):'<div class="col-empty">No invoices match these filters. Reset the filters or review the Import center.</div>';
  $('showMore').classList.toggle('hidden',groups.size<=state.shown);
- renderLegacyProgress();
+ for(const [index,group] of Array.from($('queueList').querySelectorAll('.col-customer')).entries()){
+  group.addEventListener('toggle',()=>{
+   const target=group.querySelector('.col-invoices');
+   if(group.open&&!target.hasChildNodes())target.innerHTML=invoiceTable(selected[index].cases);
+  });
+ }
+}
+function invoiceTable(cases){
+ return `<div class="col-table-wrap"><table><thead><tr><th>Invoice / age</th><th>Source balances</th><th>Evidence / freshness</th><th>Work status</th><th>Follow-up</th><th>Action</th></tr></thead><tbody>${cases.map(c=>{
+   const a=assessment(c);return `<tr><td><strong>${safe(c.invoice_number||'Unnumbered')}</strong><small class="col-cell-detail">${a.age===null?'Date unavailable':a.age+' days old'} · ${safe(casePriority(c))}</small></td><td>${a.sources.map(src=>`<span class="col-source-balance">${safe(sourceName(src))} <b>${safe(dollars(a[src]?.open_balance))}</b></span>`).join('')}</td><td><span class="col-badge ${safe(a.category)}">${safe(a.label)}</span>${c.invoice_identity?`<small class="col-cell-detail">${safe(identitySummary(c))}</small>`:''}<small class="col-cell-detail">Report: ${safe(formatDate(a.lastReport))}${a.reportAge>7?' · stale: '+a.reportAge+' days':''}</small></td><td>${safe(readableStatus(c.status))}${a.reappeared?'<small class="col-cell-detail">Reopen and investigate</small>':''}</td><td>${safe(formatDate(c.next_follow_up))}</td><td><button type="button" class="col-open-case" data-case-id="${safe(c.id)}">Review invoice</button></td></tr>`;
+  }).join('')}</tbody></table></div>`;
 }
 function renderReconciliation(){const matched=state.cases.filter(c=>!c.legacy_linked_to&&assessment(c).mainstreet&&assessment(c).qbo);
  const mismatch=matched.filter(c=>Math.abs(exceptionDiff(c))>0.01).sort((a,b)=>Math.abs(exceptionDiff(b))-Math.abs(exceptionDiff(a)));
@@ -171,7 +213,8 @@ function renderCase(c){state.returnFocus=document.activeElement;state.currentCas
  $('assigneeSelect').value=c.assigned_to||'';if(!state.profile?.perm_admin){$('assigneeSelect').disabled=true;}else $('assigneeSelect').disabled=false;
  $('caseOverlay').classList.remove('hidden');document.body.style.overflow='hidden';$('closeCase').focus();$('caseHistory').textContent='Loading activity…';$('caseSourceEvidence').textContent='Loading source evidence…';$('accountNotesHistory').textContent='Loading customer-wide notes…';
  loadCaseHistory(c.id).catch(e=>$('caseHistory').textContent=e.message||'Could not load history.');
- loadCaseEvidence(c).catch(e=>$('caseSourceEvidence').textContent=e.message||'Could not load accounting evidence.');
+ state.currentEvidence=[];$('exportCaseEvidence').disabled=true;
+ loadCaseEvidence(c).catch(e=>{if(state.currentCase?.id===c.id)$('caseSourceEvidence').textContent=e.message||'Could not load accounting evidence.';});
  $('accountNoteForm').classList.toggle('hidden',!!c.legacy_unmatched);
  if(c.legacy_unmatched){
   state.currentAccountNotes=[];$('accountNotesHistory').textContent='Link the customer account to view and add customer-wide notes.';
@@ -189,14 +232,19 @@ async function loadAccountNotes(c){const {data,error}=await supabaseClient.from(
  const ordered=[...state.currentAccountNotes].sort((a,b)=>Number(b.highlighted)-Number(a.highlighted)||Date.parse(b.created_at)-Date.parse(a.created_at));
  $('accountNotesHistory').innerHTML=ordered.map(n=>{const user=state.staff.find(s=>s.auth_user_id===n.recorded_by)?.employee_name||'Employee';return `<div class="col-history-entry ${n.highlighted?'col-highlight-note':''}"><strong>${n.highlighted?'★ ':''}${safe(n.subject||n.category)}</strong> <span class="col-badge">${safe(n.category)}</span><small>${safe(user)} · ${safe(relative(n.created_at))}</small><p>${safe(n.note)}</p></div>`;}).join('')||'<p class="col-secondary">No customer-wide notes yet.</p>';}
 async function loadCaseEvidence(c){const latest=state.imports.filter(i=>i.status==='complete');
- const ids=[...new Set([c.mainstreet_import_id,c.qbo_import_id,c.glassquest_import_id].filter(Boolean))];
- const data=state.evidence.filter(r=>r.case_key===c.case_key||r.case_key===c.glassquest_case_key);if(ids.length){const {data:rows,error}=await supabaseClient.from('collection_source_rows').select('*').in('import_id',ids).in('case_key',[c.case_key,c.glassquest_case_key].filter(Boolean)).limit(300);if(error)throw error;data.push(...(rows||[]).filter(r=>!data.some(d=>d.id===r.id)));}
- // Also include customer-level payments/credits from the newest reports; these are not auto-applied to invoices.
+ const ids=[...new Set([...I.selectedImports(latest).map(i=>i.id),c.mainstreet_import_id,c.qbo_import_id,c.glassquest_import_id].filter(Boolean))];
+ const keys=[c.case_key,c.glassquest_case_key].filter(Boolean);
  const customerIds=latest.filter((i,ix,arr)=>arr.findIndex(j=>j.source===i.source)===ix).map(i=>i.id);
- let neighboring=[];if(customerIds.length){const {data:rows,error}=await supabaseClient.from('collection_source_rows').select('*').in('import_id',customerIds).eq('normalized_customer',c.normalized_customer).neq('transaction_type','invoice').limit(120);if(error)throw error;neighboring=rows||[];}
- const {data:historic,error:historyError}=await supabaseClient.from('collection_source_rows').select('id,import_id,source,open_balance,original_amount,transaction_date,transaction_type,invoice_number').in('case_key',[c.case_key,c.glassquest_case_key].filter(Boolean)).order('id',{ascending:false}).limit(120);
- if(historyError)throw historyError;
+ const [data,nearbyRows,history]=await Promise.all([
+  ids.length?fetchAll(supabaseClient.from('collection_source_rows').select('*').in('import_id',ids).in('case_key',keys).order('id'),500,180000):[],
+  customerIds.length?supabaseClient.from('collection_source_rows').select('*').in('import_id',customerIds).eq('normalized_customer',c.normalized_customer).neq('transaction_type','invoice').limit(120):{data:[]},
+  supabaseClient.from('collection_source_rows').select('id,import_id,source,open_balance,original_amount,transaction_date,transaction_type,invoice_number').in('case_key',keys).order('id',{ascending:false}).limit(120)
+ ]);
+ if(nearbyRows.error)throw nearbyRows.error;
+ if(history.error)throw history.error;
+ const neighboring=nearbyRows.data||[],historic=history.data;
  if(!state.currentCase||state.currentCase.id!==c.id)return;
+ $('exportCaseEvidence').disabled=false;
  state.historicalEvidence=historic||[];
  state.currentEvidence=[...data,...neighboring.filter(n=>!data.some(d=>d.id===n.id))];
  const headerRow=r=>`${r.source.toUpperCase()} · ${r.transaction_type} · ${r.invoice_number||'no reference'} · ${formatDate(r.transaction_date)} · ${dollars(r.open_balance)} open`;
@@ -339,7 +387,7 @@ async function boot(){bind();$('closeoutDate').value=localDay();try{
  if(invoiceSearch){$('queueSearch').value=invoiceSearch;renderQueue();}
  const requestedCase=new URLSearchParams(location.search).get('case');if(requestedCase&&caseById(requestedCase)){const c=caseById(requestedCase);renderCase(caseById(c.legacy_linked_to)||c);}
  if(supabaseClient.channel){state.channel=supabaseClient.channel('gp-collections-live')
- .on('postgres_changes',{event:'*',schema:'public',table:'collection_cases'},()=>loadAll().catch(showFailure))
+ .on('postgres_changes',{event:'*',schema:'public',table:'collection_cases'},queueLiveRefresh)
  .subscribe();}
  window.addEventListener('visibilitychange',()=>{if(!document.hidden)loadAll().catch(showFailure);});
  }catch(e){showFailure(e);}}

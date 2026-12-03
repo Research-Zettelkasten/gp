@@ -104,7 +104,7 @@ function assess(c,index,today){
  const open=index?.imports.find(i=>i.source==='qbo'&&kind(i)==='open_invoices'&&i.report_scope==='full');
  const coverageStart=[c.invoice_date,ms?.import?.report_as_of,gq?.import?.report_as_of].filter(Boolean).sort().at(-1)||'';
  const missing=!!(open&&open.report_as_of>=coverageStart&&(!qbo||rank(open)>rank(qbo.import))&&!rows.some(r=>r.import_id===open.id));
- const verified=!!(qbo&&!qbo.fallback&&kind(qbo.import)==='invoice_verification'&&qbo.raw?.balance_present===true&&Number(qbo.open_balance)===0&&(!c.invoice_date||qbo.import.report_as_of>=c.invoice_date)&&(!gq?.import||qbo.import.report_as_of>=gq.import.report_as_of)&&(!ms||Number(ms.open_balance)<=0||rank(qbo.import)>=rank(ms.import)));
+ const verified=!!(qbo&&!qbo.fallback&&kind(qbo.import)==='invoice_verification'&&(qbo.balance_present??qbo.raw?.balance_present)===true&&Number(qbo.open_balance)===0&&(!c.invoice_date||qbo.import.report_as_of>=c.invoice_date)&&(!gq?.import||qbo.import.report_as_of>=gq.import.report_as_of)&&(!ms||Number(ms.open_balance)<=0||rank(qbo.import)>=rank(ms.import)));
  const clearedImport=index?.byImport.get(c.cleared_import_id);
  const qualifiesAfterPayment=!c.confirmed_payment_as_of||(qbo?.import&&kind(qbo.import)==='invoice_verification'&&qbo.import.report_as_of>[c.confirmed_payment_as_of,c.cleared_report_as_of||''].sort().at(-1));
  const reappeared=!!(qualifiesAfterPayment&&c.cleared_at&&qbo&&Number(qbo.open_balance)>0&&qbo.import&&(clearedImport?rank(qbo.import)>rank(clearedImport):qbo.import.report_as_of>=(c.cleared_report_as_of||String(c.cleared_at).slice(0,10))&&qbo.import.completed_at>c.cleared_at));
@@ -113,7 +113,7 @@ function assess(c,index,today){
  const balances=[ms,qbo,gq].filter(Boolean).map(r=>Number(r.open_balance)).filter(Number.isFinite);
  const invoiceDay=c.invoice_date&&date(c.invoice_date),age=invoiceDay&&today?Math.max(0,Math.floor((Date.parse(today)-Date.parse(invoiceDay))/86400000)):null;
  const latest=qbo?.import||ms?.import||gq?.import;const reportAge=latest?.report_as_of&&today?Math.floor((Date.parse(today)-Date.parse(latest.report_as_of))/86400000):null;
- return{category,label:labels[category],qbo,mainstreet:ms,glassquest:gq,missing,verified,reappeared,age,reportAge,amount:Math.max(0,...balances),sources:['mainstreet','qbo','glassquest'].filter(s=>known(s)),lastReport:latest?.report_as_of||null};
+ return{category,label:labels[category],qbo,mainstreet:ms,glassquest:gq,missing,verified,reappeared,age,reportAge,amount:Math.max(0,...balances),sources:[ms&&'mainstreet',qbo&&'qbo',gq&&'glassquest'].filter(Boolean),lastReport:latest?.report_as_of||null};
 }
 function filterCase(c,a,f,today,userId){
  if(c.legacy_linked_to)return false;

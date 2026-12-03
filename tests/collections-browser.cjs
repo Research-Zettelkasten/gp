@@ -24,10 +24,12 @@ const mock=`(()=>{
  gp_quest_invoice_identity:[{legacy_id:'former-100',legacy_linked_to:'case1',match_kind:'matched',invoice_number:'100',invoice_date:'2026-01-01',original_amount:50,quest_customer:'Example Customer',qbo_customer:'Example Customer',quest_account:'SYN100'}],
  gp_report_decisions:[],
  outstanding_quotes:[{quote_number:101,customer_name:'Example Customer',quote_date:'11/01/2026',status:'open',total:50,module:'Auto',parts:[],original_csr:'Fixture Admin',call_data:{}}],quote_competitors:[],quote_customer_exemptions:[]};
- function from(table){let filters=[],offset=0,end=499,insert=null;
-  const q={select(){return q;},order(){return q;},limit(n){end=n-1;return q;},range(a,b){offset=a;end=b;return q;},eq(k,v){filters.push(r=>r[k]===v);return q;},neq(k,v){filters.push(r=>r[k]!==v);return q;},in(k,vs){filters.push(r=>vs.includes(r[k]));return q;},lt(k,v){filters.push(r=>r[k]<v);return q;},gte(){return q;},lte(k,v){filters.push(r=>r[k]<=v);return q;},gt(){return q;},insert(v){insert=v;return q;},upsert(v){insert=v;return q;},update(){return q;},
+ function from(table){let filters=[],offset=0,end=499,insert=null,fields='*';
+  const q={select(value){fields=value||'*';return q;},order(){return q;},limit(n){end=n-1;return q;},range(a,b){offset=a;end=b;return q;},eq(k,v){filters.push(r=>r[k]===v);return q;},neq(k,v){filters.push(r=>r[k]!==v);return q;},in(k,vs){filters.push(r=>vs.includes(r[k]));return q;},lt(k,v){filters.push(r=>r[k]<v);return q;},gte(){return q;},lte(k,v){filters.push(r=>r[k]<=v);return q;},gt(){return q;},insert(v){insert=v;return q;},upsert(v){insert=v;return q;},update(){return q;},
    maybeSingle(){return Promise.resolve(result(true));},single(){return q.maybeSingle();},then(ok,no){return Promise.resolve(result(false)).then(ok,no);}};
-  function result(single){if(table==='outstanding_quotes'&&window.__failQuotes)return{data:null,error:{message:'Synthetic connection failure'}};if(insert){window.__tables[table]??=[];window.__tables[table].push(...insert);insert=null;}const rows=(window.__tables[table]||[]).filter(r=>filters.every(f=>f(r))).slice(offset,end+1);return{data:single?(rows[0]||null):rows,count:rows.length,error:null};}return q;
+  function result(single){if(table==='outstanding_quotes'&&window.__failQuotes)return{data:null,error:{message:'Synthetic connection failure'}};if(insert){window.__tables[table]??=[];window.__tables[table].push(...insert);insert=null;}const rows=(window.__tables[table]||[]).filter(r=>filters.every(f=>f(r))).slice(offset,end+1);const data=table==='collection_source_rows'&&fields.includes('balance_present:raw->balance_present')?
+ rows.map(row=>Object.fromEntries(fields.split(',').map(k=>k.includes(':')?['balance_present',row.raw?.balance_present]:[k,row[k]]))):rows;
+ return{data:single?(data[0]||null):data,count:data.length,error:null};}return q;
  }
  const channel={on(){return channel;},subscribe(){return channel;}};
  const client={from,channel:()=>channel,removeChannel:async()=>null,auth:{getUser:async()=>({data:{user:{id:uid,email:profile.auth_email}}}),getSession:async()=>({data:{session:{user:{id:uid},access_token:'fixture'}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signOut:async()=>({})},rpc:async(name,args)=>{window.__rpc.push({name,args});
@@ -85,7 +87,10 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await page.locator('#queueSearch').fill('SYN100');assert.match(await page.locator('#queueCount').textContent(),/1 invoices/);
  await page.locator('#resetFilters').click();
  await page.locator('#queueEvidence').selectOption('verified');assert.match(await page.locator('#queueCount').textContent(),/1 invoices/);
+ assert.equal(await page.locator('#queueList button[data-case-id]').count(),0,'closed customers do not build invoice tables');
  await page.locator('.col-customer summary').click();await page.getByRole('button',{name:'Review invoice',exact:true}).click();
+ await page.locator('#caseSourceEvidence .col-source-field').filter({hasText:/ar paid\s*Paid/i}).first().waitFor({state:'attached'});
+ assert.equal(await page.locator('#exportCaseEvidence').isEnabled(),true,'full raw evidence is available on demand');
  await page.locator('#clearVerifiedForm').waitFor({state:'visible'});await page.locator('#clearVerifiedNote').fill('Confirmed payment and zero balance in Invoice List.');await page.getByRole('button',{name:'Archive verified settlement'}).click();await page.locator('#caseOverlay').waitFor({state:'hidden'});assert.match(await page.locator('#colMessage').textContent(),/archived/);
  await page.getByRole('link',{name:'Notes Registry',exact:true}).click();await page.locator('#notesCount').filter({hasText:'matching records'}).waitFor();
  await page.locator('#notesSearch').fill('CHECK-101');assert.match(await page.locator('#notesCount').textContent(),/1 matching/);assert.match(await page.locator('#notesRegistry').textContent(),/accounts payable/);await page.locator('#notesSearch').fill('');await page.locator('#notesType').selectOption('account');assert.match(await page.locator('#notesRegistry').textContent(),/AP instructions/);
@@ -130,5 +135,8 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await page.locator('#jmSearch').fill('Ryan Fienberg');await page.locator('#jmCount').filter({hasText:'No matching documents.'}).waitFor();
  await page.locator('#jmClosest').check();await page.locator('#jmBody').getByText('Ryan Feinbergs').waitFor();
  await page.locator('#jmSearch').fill('123456');await page.locator('#jmBody').getByText('Ryan Feinbergs').waitFor();
+ await page.locator('#jmSearch').fill('');
+ await page.locator('#jmBody summary').first().click();
+ await page.locator('#jmBody details[open]').getByText(/A1.*Qty 1/).waitFor();
  assert.deepEqual(errors,[],'no uncaught browser errors');console.log('PASS: collections evidence, notes registry, XLSX preview, clearance, mobile layout, returning-customer quotes, fresh reads and error recovery');
  }catch(error){if(page){fs.mkdirSync('test-results',{recursive:true});await page.screenshot({path:'test-results/collections-workflow-failure.png',fullPage:true}).catch(()=>{});fs.writeFileSync('test-results/collections-workflow-failure.html',await page.content().catch(()=>''));console.error('Visible error messages:',await page.locator('#colMessage,#caseMessage,#quoteSyncStatus').allTextContents().catch(()=>[]));}throw error;}finally{await browser?.close();server.kill('SIGTERM');}})().catch(e=>{console.error(e);process.exitCode=1;});

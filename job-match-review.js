@@ -1,7 +1,9 @@
 /* Job evidence is visible only inside the authenticated quote workspace. */
 window.GPJobReview=(()=>{
  'use strict';
- const M=window.GPJobMatch,$=id=>document.getElementById(id),money=n=>n==null?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n);
+ const M=window.GPJobMatch,$=id=>document.getElementById(id);
+ const currency=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+ const money=n=>n==null?'—':currency.format(n);
  const labels={active:'Active invoice',sold:'Sold invoice',order:'Work order',quote:'Quote',callback:'Callback quote'};
  const el=(tag,value)=>{const n=document.createElement(tag);if(value!=null)n.textContent=value;return n;};
  let db,quotes=[],docs=[],catalogQuotes=[],selected=null,pending=null,loaded=false,bound=false,busy=false,page=0,seq=0,parseSeq=0;
@@ -26,11 +28,49 @@ window.GPJobReview=(()=>{
  }
  function fillQuotes(){
   const list=$('jmQuote'),term=$('jmQuoteSearch').value.trim(),closest=$('jmClosest').checked;
-  list.replaceChildren(new Option('Choose a quote',''));
+  const options=document.createDocumentFragment();options.append(new Option('Choose a quote',''));
   for(const [i,q] of catalogQuotes.entries()){
    if(q!==selected&&term&&!M.nameMatch(term,q.customer,closest)&&q.doc!==term&&!M.sequence(term,q.doc))continue;
-   const o=new Option(q.customer+' · #'+q.doc+' · '+(q.day||'date unavailable')+' · '+money(q.total),String(i));o.selected=q===selected;list.add(o);
+   const o=new Option(q.customer+' · #'+q.doc+' · '+(q.day||'date unavailable')+' · '+money(q.total),String(i));o.selected=q===selected;options.append(o);
   }
+  list.replaceChildren(options);
+ }
+ const itemTokens=new WeakMap();
+ function tokens(doc){
+  if(!itemTokens.has(doc)){
+   const values=new Set();
+   for(const p of doc.parts||[]){
+    const code=M.norm(p.part),description=M.norm(p.desc);
+    if(code)values.add('code:'+code);
+    if(description)values.add('desc:'+description);
+   }
+   itemTokens.set(doc,values);
+  }
+  return itemTokens.get(doc);
+ }
+ let lastQuote=null,sharedCounts=new WeakMap();
+ function sharedItems(quote,doc){
+  if(!quote.parts?.length||!doc.parts?.length)return 0;
+  if(lastQuote!==quote){lastQuote=quote;sharedCounts=new WeakMap();}
+  if(!sharedCounts.has(doc)){
+   const documentTokens=tokens(doc);
+   let count=0;
+   for(const token of tokens(quote)){
+    if(documentTokens.has(token)){
+     count=M.compareLines(quote.parts,doc.parts).filter(line=>line.shared).length;
+     break;
+    }
+   }
+   sharedCounts.set(doc,count);
+  }
+  return sharedCounts.get(doc);
+ }
+ function showItems(detail,d,quote){
+  if(quote){
+   detail.append(el('p','Quote '+quote.doc+' · '+quote.customer+' · '+money(quote.total)));
+   if(!quote.parts?.length||!d.parts?.length)detail.append(el('p','One or both documents have no line-item detail.'));
+   else for(const l of M.compareLines(quote.parts,d.parts))detail.append(el('p',l.label+' — '+l.result+' · Quote '+(l.x?.qty??'—')+' / '+money(l.x?.amount)+' · Document '+(l.y?.qty??'—')+' / '+money(l.y?.amount)));
+  }else for(const p of d.parts||[])detail.append(el('p',[p.part,p.desc,p.dimension].filter(Boolean).join(' · ')+' · Qty '+(p.qty??'—')+' · '+money(p.total)));
  }
  function render(){
   const body=$('jmBody'),term=$('jmSearch').value.trim(),closest=$('jmClosest').checked,kind=$('jmKind').value;
@@ -40,23 +80,24 @@ window.GPJobReview=(()=>{
    if(term&&!(numeric?M.sequence(term,d.doc):M.nameMatch(term,d.customer,closest)))continue;
    const name=selected?M.nameMatch(selected.customer,d.customer,closest):'';
    const digits=selected?(M.sequence(selected.reference,d.doc)||M.sequence(selected.doc,d.reference)||M.sequence(selected.doc,d.doc)):'';
-   const lines=selected?M.compareLines(selected.parts,d.parts):[],shared=lines.filter(l=>l.shared).length;
+   const shared=selected?sharedItems(selected,d):0;
    if(selected&&!term&&!name&&!digits&&!shared)continue;
    const amountMatch=selected?.total!=null&&d.total!=null&&Math.round(selected.total*100)===Math.round(d.total*100);
    const reasons=[name,digits&&'Shared digits '+digits,shared&&shared+' shared item'+(shared===1?'':'s'),amountMatch&&'Same total'].filter(Boolean);
-   hits.push({d,lines,reasons,score:(digits?8:0)+(name==='Exact name'?7:name?2:0)+(shared?4:0)+(amountMatch?1:0)});
+   hits.push({d,reasons,score:(digits?8:0)+(name==='Exact name'?7:name?2:0)+(shared?4:0)+(amountMatch?1:0)});
   }
   hits.sort((a,b)=>b.score-a.score||b.d.day.localeCompare(a.d.day)||a.d.customer.localeCompare(b.d.customer)||a.d.doc.localeCompare(b.d.doc));
   const size=30;page=Math.min(page,Math.max(0,Math.ceil(hits.length/size)-1));body.replaceChildren();
-  for(const {d,lines,reasons} of hits.slice(page*size,(page+1)*size)){
+  for(const {d,reasons} of hits.slice(page*size,(page+1)*size)){
    const tr=el('tr');for(const v of [labels[d.kind]+' '+d.doc,d.customer,d.day,money(d.total)])tr.append(el('td',v));
    const td=el('td');td.append(el('div',reasons.join(' · ')));
    const detail=el('details');detail.append(el('summary',selected?'Compare line items':'View invoice items'),el('p',d.file_name+' · report dated '+d.report_day));
-   if(selected){
-    detail.append(el('p','Quote '+selected.doc+' · '+selected.customer+' · '+money(selected.total)));
-    if(!selected.parts?.length||!d.parts?.length)detail.append(el('p','One or both documents have no line-item detail.'));
-    else for(const l of lines)detail.append(el('p',l.label+' — '+l.result+' · Quote '+(l.x?.qty??'—')+' / '+money(l.x?.amount)+' · Document '+(l.y?.qty??'—')+' / '+money(l.y?.amount)));
-   }else for(const p of d.parts)detail.append(el('p',[p.part,p.desc,p.dimension].filter(Boolean).join(' · ')+' · Qty '+(p.qty??'—')+' · '+money(p.total)));
+   const quote=selected;
+   const expand=()=>{
+    if(!detail.open)return;
+    showItems(detail,d,quote);detail.removeEventListener('toggle',expand);
+   };
+   detail.addEventListener('toggle',expand);
    td.append(detail);tr.append(td);body.append(tr);
   }
   $('jmCount').textContent=term&&numeric&&!/\d{6}/.test(term)?'Enter at least six consecutive digits for an invoice-number match.':
