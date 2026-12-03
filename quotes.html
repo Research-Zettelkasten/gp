@@ -160,7 +160,7 @@
 <script defer src="collections-core.js?v=20261203jobs"></script>
 <script defer src="collections-files.js?v=20261203jobs"></script>
 <script defer src="job-match-core.js?v=20261203jobs"></script>
-<script defer src="job-match-review.js?v=20261203jobs"></script>
+<script defer src="job-match-review.js?v=20261203speed"></script>
 <script src="report-review.js?v=20261203jobs" defer></script>
 </head>
 <body class="min-h-screen flex flex-col gp-app">
@@ -1075,7 +1075,7 @@
           if(token!==invoiceCheckToken)return;
           invoiceMatchMap.clear();invoiceCheckState='error';
         }
-        renderBoardTable();
+        if(visibleQuoteTab==='board')renderBoardTable();
       },150);
     }
 
@@ -1331,20 +1331,24 @@
       // because browser storage is full or unavailable.
     }
 
+    let visibleQuoteTab='board';
+    function renderQuoteTab() {
+      if(visibleQuoteTab==='board')renderBoardTable();
+      if(visibleQuoteTab==='admin-review')renderAdminReviewTab();
+      if(visibleQuoteTab==='competitors'){renderCompetitorsTable();renderDeduplicationRegistry();}
+    }
     function refreshAllViews() {
       saveState();
       refreshCsrSelectors();
       updateKpisAndBadges();
-      renderBoardTable();
-      renderAdminReviewTab();
-      renderCompetitorsTable();
-      renderDeduplicationRegistry();
+      renderQuoteTab();
       lucide.createIcons();
     }
 
+    const quoteCurrency=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
     function formatCurrency(val) {
       const num = Number(val) || 0;
-      return num.toLocaleString("en-US", { style: "currency", currency: "USD" });
+      return quoteCurrency.format(num);
     }
 
     function normalizeCustomerName(name) {
@@ -1424,6 +1428,7 @@
         if(reportDoc)review.searchDoc(reportDoc);else review.load();
       }
       if (tabId === "admin-review" && !activePortalUser?.perm_admin) return;
+      visibleQuoteTab=tabId;
       const tabs = ["board", "admin-review", "competitors", "matches"];
       tabs.forEach(t => {
         const panel = document.getElementById(`tab-panel-${t}`);
@@ -1436,7 +1441,7 @@
           btn.className = "flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-slate-700 hover:text-slate-950 font-bold text-xs uppercase tracking-wider transition cursor-pointer";
         }
       });
-      lucide.createIcons();
+      renderQuoteTab();lucide.createIcons();
     }
 
     function handleCsrChange(csrValue) {
