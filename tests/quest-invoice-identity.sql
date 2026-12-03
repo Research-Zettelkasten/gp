@@ -1,5 +1,5 @@
 -- Synthetic historical invoice identifiers can be reused by another customer.
-\ir ../supabase/migrations/20261202221213_match_quest_invoice_identity.sql
+\ir ../supabase/migrations/20261202222035_match_quest_invoice_identity.sql
 reset role;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
 insert into public.collection_imports(source,file_name,imported_by,status,completed_at,report_as_of,report_kind,report_scope)
