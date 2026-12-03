@@ -31,6 +31,10 @@ const mock=`(()=>{
  }
  const channel={on(){return channel;},subscribe(){return channel;}};
  const client={from,channel:()=>channel,removeChannel:async()=>null,auth:{getUser:async()=>({data:{user:{id:uid,email:profile.auth_email}}}),getSession:async()=>({data:{session:{user:{id:uid},access_token:'fixture'}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signOut:async()=>({})},rpc:async(name,args)=>{window.__rpc.push({name,args});
+  if(name==='gp_import_job_evidence'){
+   window.__tables.gp_job_catalog=args.p_rows.map((d,i)=>({...d,file_id:1,ordinal:i+1,kind:args.p_kind,family:'invoice',file_name:args.p_name,report_day:args.p_day}));
+   return {data:{complete:true},error:null};
+  }
   if(name==='gp_callback_board_matches'){
    const candidates=[{document:'INV100',invoice_date:'2026-11-10',difference:0,invoice_total:50,report_sources:'QBO'}];
    return {data:args.p_quotes.includes(101)?[{quote_number:101,candidates}]:[],error:null};
@@ -117,5 +121,14 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  assert.equal(new URL(page.url()).hash, '#matches');
  await page.reload();
  await page.locator('#quoteReportReview').getByRole('heading', {name:'Job match review'}).waitFor();
+ await page.getByText('Upload active or sold invoices',{exact:true}).click();
+ await page.locator('#jmImportKind').selectOption('sold');
+ const detailBook=workbook([['Inv #','Customer','Date','Total','Part','Qty.'],['9123456','Ryan Feinbergs','2026-11-20','45','A1','1']]);
+ await page.locator('#jmFile').setInputFiles({name:'sold.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:detailBook});
+ await page.locator('#jmReceipt').filter({hasText:/1 sold invoice documents/}).waitFor();
+ await page.locator('#jmSave').click();await page.locator('#jmBody').getByText('Ryan Feinbergs').waitFor();
+ await page.locator('#jmSearch').fill('Ryan Fienberg');await page.locator('#jmCount').filter({hasText:'No matching documents.'}).waitFor();
+ await page.locator('#jmClosest').check();await page.locator('#jmBody').getByText('Ryan Feinbergs').waitFor();
+ await page.locator('#jmSearch').fill('123456');await page.locator('#jmBody').getByText('Ryan Feinbergs').waitFor();
  assert.deepEqual(errors,[],'no uncaught browser errors');console.log('PASS: collections evidence, notes registry, XLSX preview, clearance, mobile layout, returning-customer quotes, fresh reads and error recovery');
  }catch(error){if(page){fs.mkdirSync('test-results',{recursive:true});await page.screenshot({path:'test-results/collections-workflow-failure.png',fullPage:true}).catch(()=>{});fs.writeFileSync('test-results/collections-workflow-failure.html',await page.content().catch(()=>''));console.error('Visible error messages:',await page.locator('#colMessage,#caseMessage,#quoteSyncStatus').allTextContents().catch(()=>[]));}throw error;}finally{await browser?.close();server.kill('SIGTERM');}})().catch(e=>{console.error(e);process.exitCode=1;});

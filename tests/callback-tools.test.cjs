@@ -35,3 +35,28 @@ test('fleet renewal priority distinguishes missing, late and due dates', () => {
   assert.equal(fleet.tagStatus('2026-12-24',today),'upcoming');
   assert.equal(fleet.tagStatus('2027-01-23',today),'current');
 });
+
+const jobMatch=require('../job-match-core.js');
+test('literal partial names, optional transpositions and six contiguous digits',()=>{
+ for(const q of ['F','Fe','Ryan Feinbergs'])assert.ok(jobMatch.nameMatch(q,'Ryan Feinbergs',false));
+ assert.equal(jobMatch.nameMatch('Ryan Feinbergs','Ryan Fienberg',false),'');
+ assert.equal(jobMatch.nameMatch('Ryan Feinbergs','Ryan Fienberg',true),'Similar spelling');
+ assert.equal(jobMatch.sequence('INV-0101234567','123456-RT'),'123456');
+ assert.equal(jobMatch.sequence('12-3456','123456'),'');
+ assert.equal(jobMatch.sequence('12345','12345'),'');
+});
+test('one invoice with repeated parts, distinct quantities and credit exclusion',()=>{
+ const header=['Inv #','Customer','Date','Total','Part','Desc.','Qty.','Part Total','Tran. Type'];
+ const row=['123456','Sample','11/20/2026','40','D1','Glass','1','20','Invoice'];
+ const {docs,skipped}=jobMatch.parse([header,row,row,[...row.slice(0,-1),'Credit']],'sold');
+ assert.equal(skipped,1);assert.equal(docs.length,1);assert.equal(docs[0].total,40);
+ const q=[{part:'D1',qty:2,total:40}];assert.match(jobMatch.compareLines(q,docs[0].parts)[0].result,/quantity and amount match/);
+ q[0].qty=1;assert.equal(jobMatch.compareLines(q,docs[0].parts)[0].result,'Quantity differs');
+ assert.throws(()=>jobMatch.parse([header,row,[...row.slice(0,3),'41',...row.slice(4)]],'active'),/Conflicting/);
+});
+test('matches a unique description if a part number is missing and holds conflicting codes apart',()=>{
+ const left=[{part:'A1',desc:'Side glass',qty:1,total:48,dimension:'12x18'}],right=[{desc:'Side glass',qty:1,total:48}];
+ const m=jobMatch.compareLines(left,right);assert.equal(m.length,1);assert.equal(m[0].shared,true);assert.match(m[0].result,/dimension unavailable/);
+ assert.ok(jobMatch.compareLines(left,[{...right[0],part:'A2'}]).every(l=>!l.shared));
+ assert.ok(jobMatch.compareLines([...left,{...left[0],dimension:'15x20'}],right).every(l=>!l.shared));
+});

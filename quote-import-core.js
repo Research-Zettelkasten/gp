@@ -23,7 +23,7 @@ function parse(rows,csr,today){
    const cell=String(r.Cell||'').trim(),phone=String(r.Phone||'').trim();
    grouped.set(number,{quote_number:number,customer_name:customer,quote_date:String(r['Quote Date']||today).trim(),module:String(r.Module||'Auto').trim(),phone:cell||phone||'N/A',has_cell:!!cell,subtotal:amount('Subtotal'),tax:amount('Tax'),total:amount('Total'),csr:String(r.CSR||csr).trim(),parts:[],status:'open',contact_attempts:0,call_data:null});
   }
-  const part=String(r.Part||'').trim(),desc=String(r['Desc.']||'').trim();if(part||desc)grouped.get(number).parts.push({category:String(r.Category||'').trim(),part,desc,qty:Number(r['Qty.'])||1,total:amount('Part Total')});
+  const part=String(r.Part||'').trim(),desc=String(r['Desc.']||'').trim();if(part||desc)grouped.get(number).parts.push({category:String(r.Category||'').trim(),part,desc,...(r.Dimension?{dimension:String(r.Dimension).trim()}:{}),qty:Number(r['Qty.'])||1,total:amount('Part Total')});
  });
  if(!grouped.size)throw Error('No valid quotes were found.');if(grouped.size>5000)throw Error('Import at most 5,000 quotes per file.');return [...grouped.values()];
 }

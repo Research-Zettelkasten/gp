@@ -62,6 +62,17 @@ async function loadAll(){
  state.cases=cases;state.imports=I.newest(imports).concat(imports.filter(i=>i.status!=='complete'));state.evidence=evidence;state.index=I.evidenceIndex(imports,evidence);
  state.assessment=new Map(cases.map(c=>[c.id,I.assess(c,state.index,localDay())]));
  const latestQbo=chosen.find(i=>i.source==='qbo'&&I.kind(i)==='open_invoices')||chosen.find(i=>i.source==='qbo'&&I.kind(i)==='legacy');
+ const aging=chosen.find(i=>i.source==='qbo'&&I.kind(i)==='open_invoices');
+ const agingRows=aging?evidence.filter(r=>r.import_id===aging.id):[];
+ state.aging={report:aging,invoices:new Map(),net:0,gross:0};
+ for(const r of agingRows){
+  const cents=Math.round(Number(r.open_balance)*100);
+  state.aging.net+=cents;
+  if(r.transaction_type==='invoice'){
+   state.aging.gross+=cents;state.aging.invoices.set(r.case_key,(state.aging.invoices.get(r.case_key)||0)+cents);
+  }
+ }
+ $('queueAging').disabled=!aging;if(!aging)$('queueAging').value='all';
  state.credits=evidence.filter(r=>r.import_id===latestQbo?.id&&Number(r.open_balance)<0);
  const runs=await supabaseClient.from('gp_collection_reconciliation_runs').select('*').order('created_at',{ascending:false}).limit(10);if(runs.error&&!['42P01','PGRST205'].includes(runs.error.code))throw runs.error;state.reconciliationRuns=runs.data||[];
  renderMetrics();renderQueue();renderReconciliation();renderImportHistory();renderFreshness();renderAutomaticReview();
@@ -69,11 +80,17 @@ async function loadAll(){
  setLoading(`${cases.filter(c=>!c.legacy_linked_to).length.toLocaleString()} tracked invoices · reports loaded`);
 }
 function renderMetrics(){const active=state.cases.filter(c=>!c.legacy_linked_to&&((activeStatuses.has(c.status)&&caseValue(c)>0.005)||assessment(c).reappeared));
+ const {report,invoices,net,gross}=state.aging;
+ $('qboNet').textContent=report?dollars(net/100):'—';
+ $('qboNetDate').textContent=report?'Aging export · '+formatDate(report.report_as_of)+(report.report_scope==='partial'?' · partial coverage':''):'Import a QBO A/R Aging Detail report';
+ const tracked=active.reduce((s,c)=>s+Math.round(caseValue(c)*100),0);
+ const outside=active.filter(c=>!invoices.has(c.case_key)).reduce((s,c)=>s+Math.round(caseValue(c)*100),0);
+ $('qboBridge').textContent=report?'The aging export has '+dollars(gross/100)+' in invoice balances and '+dollars((net-gross)/100)+' in other transactions, for net A/R of '+dollars(net/100)+'. The active queue retains '+dollars(outside/100)+' on cases outside this export. For invoices in the export, the difference between tracked and aging balances is '+dollars((tracked-outside-gross)/100)+'. Total difference: '+dollars((tracked-net)/100)+'.':'Import QBO A/R Aging Detail to compare the queue with the ledger.';
  $('metricCases').textContent=active.length.toLocaleString();$('metricBalance').textContent=dollars(active.reduce((s,c)=>s+caseValue(c),0));
  $('metricFollowups').textContent=state.cases.filter(c=>activeStatuses.has(c.status)&&c.next_follow_up&&c.next_follow_up<=localDay()).length.toLocaleString();
  $('metricPending').textContent=state.cases.filter(c=>pendingSystems(c).length>0).length.toLocaleString();}
 function queueFilters(){return{search:$('queueSearch').value,identity:$('queueIdentity').value,source:$('queueSource').value,status:$('queueStatus').value,evidence:$('queueEvidence').value,age:$('queueAge').value,followup:$('queueFollowup').value,assignee:$('queueAssignee').value,min:$('queueMin').value,max:$('queueMax').value};}
-function filterCases(){const f=queueFilters(),priority=$('queuePriority').value;return casesSorted(state.cases.filter(c=>I.filterCase(c,assessment(c),f,localDay(),state.authId)&&(priority==='all'||casePriority(c)===priority)));}
+function filterCases(){const f=queueFilters(),priority=$('queuePriority').value;const aging=$('queueAging').value;return casesSorted(state.cases.filter(c=>(aging==='all'||(aging==='inside')===state.aging?.invoices.has(c.case_key))&&I.filterCase(c,assessment(c),f,localDay(),state.authId)&&(priority==='all'||casePriority(c)===priority)));}
 const identityLabels={
  matched:'GlassQuest and QBO match',review:'Conflicting or ambiguous identity',quest_only:'Named GlassQuest invoice only',
  qbo_only:'QBO candidate only',unidentified:'No named match'
@@ -295,14 +312,14 @@ function bindIntelligence(){
 
  $('uploadGlassquest').addEventListener('change',e=>uploadCsv('glassquest',e.target.files[0]));$('importPreview').addEventListener('submit',saveSnapshot);$('cancelImport').addEventListener('click',()=>{state.pendingImport=null;$('importPreview').classList.add('hidden');message('Import preview cancelled.');});
  $('clearVerifiedForm').addEventListener('submit',saveVerified);$('legacyLinkForm').addEventListener('submit',linkLegacy);
- $('resetFilters').addEventListener('click',()=>{['queueSearch','queueMin','queueMax'].forEach(id=>$(id).value='');['queueIdentity','queueSource','queueEvidence','queuePriority','queueAge','queueFollowup','queueAssignee'].forEach(id=>$(id).value='all');$('queueStatus').value='active';$('queueSort').value='priority';state.shown=100;renderQueue();});
+ $('resetFilters').addEventListener('click',()=>{['queueSearch','queueMin','queueMax'].forEach(id=>$(id).value='');['queueAging','queueIdentity','queueSource','queueEvidence','queuePriority','queueAge','queueFollowup','queueAssignee'].forEach(id=>$(id).value='all');$('queueStatus').value='active';$('queueSort').value='priority';state.shown=100;renderQueue();});
  ['notesSearch','notesCustomer','notesType','notesAuthor','notesCategory','notesFrom','notesTo'].forEach(id=>$(id).addEventListener(/Search|Customer/.test(id)?'input':'change',()=>{state.notesShown=100;renderRegistry();}));$('moreNotes').addEventListener('click',()=>{state.notesShown+=100;renderRegistry();});
  $('exportNotes').addEventListener('click',()=>downloadCollectionCsv(`GLASSPRO-Collections-Notes-${localDay()}.csv`,['Recorded at','Type','Customer','Invoice','Category','Subject','Note','Author ID','Case ID','References'],filteredRegistry().map(r=>[r.created_at,r.registry_type,r.customer_name,r.invoice_number,r.category,r.subject,r.note,r.recorded_by,r.case_id||'',JSON.stringify(r.details||{})])));
  $('exportQueue').addEventListener('click',()=>downloadCollectionCsv(`GLASSPRO-Collections-Queue-${localDay()}.csv`,['Customer','Invoice','Mainstreet balance','QBO balance','GlassQuest baseline','Work status','Evidence','Invoice match','Invoice age days','Report as of','Follow-up','Assigned employee ID'],filterCases().map(c=>{const a=assessment(c);return[queueCustomer(c),c.invoice_number,a.mainstreet?.open_balance,a.qbo?.open_balance,a.glassquest?.open_balance,c.status,a.label,identitySummary(c),a.age,a.lastReport,c.next_follow_up,c.assigned_to];})));
  document.addEventListener('keydown',e=>{if(e.key!=='Tab'||!state.currentCase)return;const items=[...$('caseOverlay').querySelectorAll('button,input,select,textarea,a[href]')].filter(el=>!el.disabled&&el.getClientRects().length);const first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}});
 }
 function bind(){document.querySelectorAll('.col-tab').forEach(b=>b.addEventListener('click',()=>applyTab(b.dataset.tab)));$('btnSignOut').addEventListener('click',()=>GP.signOut(supabaseClient));$('refreshBtn').addEventListener('click',()=>loadAll().catch(showFailure));
- ['queueSearch','queueStatus','queuePriority','queueSort','queueSource','queueIdentity','queueEvidence','queueAge','queueFollowup','queueAssignee','queueMin','queueMax'].forEach(id=>$(id).addEventListener(/Search|Min|Max/.test(id)?'input':'change',()=>{state.shown=100;renderQueue();}));$('showMore').addEventListener('click',()=>{state.shown+=100;renderQueue();});
+ ['queueSearch','queueStatus','queuePriority','queueSort','queueAging','queueSource','queueIdentity','queueEvidence','queueAge','queueFollowup','queueAssignee','queueMin','queueMax'].forEach(id=>$(id).addEventListener(/Search|Min|Max/.test(id)?'input':'change',()=>{state.shown=100;renderQueue();}));$('showMore').addEventListener('click',()=>{state.shown+=100;renderQueue();});
  $('uploadMainstreet').addEventListener('change',e=>uploadCsv('mainstreet',e.target.files[0]));$('uploadQbo').addEventListener('change',e=>uploadCsv('qbo',e.target.files[0]));
  bindIntelligence();
  $('closeoutDate').addEventListener('change',()=>loadCloseout().catch(showFailure));$('exportCloseout').addEventListener('click',exportCloseout);$('printCloseout').addEventListener('click',()=>window.print());
