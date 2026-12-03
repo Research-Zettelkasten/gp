@@ -24,3 +24,21 @@ set role authenticated;
 select pg_temp.check_that((select count(*)=0 from public.gp_quest_invoice_identity),'staff without collections cannot see matches');
 select pg_temp.check_that((select count(*)=0 from public.gp_quest_identity_links),'match provenance protected');
 reset role;
+
+\ir ../supabase/migrations/20261203165702_job_invoice_evidence.sql
+select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
+set role authenticated;
+select public.gp_import_job_evidence('sold',repeat('d',64),'Fixture.csv','2026-11-28',2,0,
+ '[{"doc":"8123456","customer":"Sample Customer","day":"2026-11-28","total":100,"parts":[{"part":"P","qty":1,"total":100}]}]');
+select pg_temp.check_that((select count(*)=0 from public.gp_job_catalog),'partial file invisible');
+select public.gp_import_job_evidence('sold',repeat('d',64),'Fixture.csv','2026-11-28',2,1,
+ '[{"doc":"8123457","customer":"Sample Customer","day":"2026-11-28","total":300,"parts":[]}]');
+select pg_temp.check_that((select count(*)=2 from public.gp_job_catalog),'entire file visible');
+select pg_temp.check_that((public.gp_import_job_evidence('sold',repeat('d',64),'Fixture.csv','2026-11-28',2,1,
+ '[{"doc":"8123457","customer":"Sample Customer","day":"2026-11-28","total":300,"parts":[]}]')->>'already_imported')::boolean,'repeat file idempotent');
+select pg_temp.check_that(exists(select 1 from public.gp_callback_board_matches(array[70101]::bigint[]) m cross join lateral jsonb_array_elements(m.candidates) j where j->>'document'='8123456'),'sold import visible on callback board');
+reset role;
+select set_config('request.jwt.claim.sub','44444444-4444-4444-8444-444444444444',false);
+set role authenticated;
+select pg_temp.check_that((select count(*)=0 from public.gp_job_catalog),'unprivileged staff cannot read job evidence');
+reset role;

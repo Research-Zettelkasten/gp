@@ -157,6 +157,10 @@
 <link rel="manifest" href="glasspro.webmanifest?v=2">
 <script src="gp-push.js?v=1" defer></script>
 <link rel="stylesheet" href="report-review.css?v=20261202a">
+<script defer src="collections-core.js?v=20261203jobs"></script>
+<script defer src="collections-files.js?v=20261203jobs"></script>
+<script defer src="job-match-core.js?v=20261203jobs"></script>
+<script defer src="job-match-review.js?v=20261203jobs"></script>
 <script src="report-review.js?v=20261202payments" defer></script>
 </head>
 <body class="min-h-screen flex flex-col gp-app">
@@ -446,7 +450,27 @@
     <!-- =================================================================== -->
     <!-- TAB 3: COMPETITOR MANAGER & CSV DEDUPLICATION GUARD                 -->
     <!-- =================================================================== -->
-    <section id="tab-panel-matches" class="hidden" aria-label="Job match review"><div id="quoteReportReview"></div></section>
+    <section id="tab-panel-matches" class="hidden" aria-label="Job match review"><div class="gp-report-review" id="jobEvidence">
+ <h3>Invoice and quote comparison</h3>
+ <details id="jmImport" hidden><summary>Upload active or sold invoices</summary>
+ <div class="rr-filters">
+  <label>Report type<select id="jmImportKind"><option value="active">Active invoices</option><option value="sold">Sold invoices</option><option value="order">Open work orders</option><option value="quote">Quote detail</option></select></label>
+  <label>Report as of<input id="jmDate" type="date" required></label>
+  <label>Report file<input id="jmFile" type="file" accept=".csv,.xlsx"></label>
+ </div>
+ <p>Use an export with a document number, customer and date. Mainstreet Invoice Detail includes parts, descriptions and quantities. Each upload adds job evidence. Sales and payment status are reviewed separately.</p>
+ <button id="jmSave" type="button" disabled>Save report</button><p id="jmReceipt" role="status"></p></details>
+ <div class="rr-filters">
+  <label>Find a quote by name or number<input id="jmQuoteSearch" type="search"></label>
+  <label>Quote to compare<select id="jmQuote"><option value="">Choose a quote</option></select></label>
+  <label>Find an invoice by name or number<input id="jmSearch" type="search" placeholder="Customer or 6+ consecutive digits"></label>
+  <label>Documents<select id="jmKind"><option value="">All invoices and work orders</option><option value="active">Active invoices</option><option value="sold">Sold invoices</option><option value="order">Open work orders</option></select></label>
+ </div><label><input id="jmClosest" type="checkbox"> Show closest matches</label>
+ <button type="button" id="jmRefresh">Refresh documents</button><p id="jmLoad" role="status"></p>
+ <p id="jmCount" aria-live="polite"></p><div class="rr-scroll"><table><thead><tr><th>Document</th><th>Customer</th><th>Date</th><th>Total</th><th>Match evidence</th></tr></thead><tbody id="jmBody"></tbody></table></div>
+ <div class="rr-pager"><button id="jmPrev" type="button">Previous documents</button><button id="jmNext" type="button">Next documents</button></div>
+</div>
+<div id="quoteReportReview"></div></section>
     <section id="tab-panel-competitors" class="hidden space-y-6">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
@@ -986,7 +1010,7 @@
 
   <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-md"></div>
 
-  <script src="quote-import-core.js?v=20261123d"></script>
+  <script src="quote-import-core.js?v=20261203items"></script>
   <script src="gp-callback-tools.js?v=1"></script>
   <script>
     // =======================================================================
@@ -1386,6 +1410,7 @@
 
     function switchTab(tabId, reportDoc) {
       if(tabId==='matches' && activePortalUser) {
+        GPJobReview.mount(supabaseClient,activePortalUser,quotesState,reportDoc);
         const review=window.GPReportReview.mount(document.getElementById('quoteReportReview'),supabaseClient,true,{
           collections:activePortalUser.perm_admin||activePortalUser.perm_collections,
           callbackFor(r){
