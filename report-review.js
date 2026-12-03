@@ -134,6 +134,7 @@ window.GPReportReview = (() => {
             link.href='collections.html?case='+encodeURIComponent(caseId);detail.append(link);
           }
         }
+        if(r.section==='jobs'&&workflow.compareInvoices)detail.append(button('Compare uploaded invoices',()=>workflow.compareInvoices(r)));
         if(workflow.callbackFor){
           const open=workflow.callbackFor(r);if(open)detail.append(button('Open active callback',open));
         }

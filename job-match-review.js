@@ -15,6 +15,11 @@ window.GPJobReview=(()=>{
    if(imported){if(selected&&key(selected)===key(q))selected=imported;}
    else map.set(key(q),q);
   }
+  if(selected?.kind==='historical'){
+   const imported=refs.get(identity(selected));
+   if(imported)selected=imported;
+   else if(!map.has(key(selected)))map.set(key(selected),selected);
+  }
   catalogQuotes=[...map.values()].sort((a,b)=>a.customer.localeCompare(b.customer)||b.day?.localeCompare(a.day||'')||0);
   if(selected)selected=map.get(key(selected))||selected;
   fillQuotes();
@@ -115,5 +120,10 @@ window.GPJobReview=(()=>{
   if(quoteNumber){selected=quotes.find(q=>q.doc===String(quoteNumber))||null;$('jmSearch').value='';$('jmQuoteSearch').value='';page=0;}
   prepareQuotes();render();if(!loaded)reload();
  }
- return {mount};
+ function compareFinding(r){
+  selected={doc:r.doc,customer:r.customer,day:r.doc_date,total:r.original,reference:'',parts:[],kind:'historical'};
+  $('jmQuoteSearch').value='';$('jmSearch').value='';$('jmKind').value='';page=0;
+  prepareQuotes();render();$('jmQuote').focus();$('jobEvidence').scrollIntoView({block:'start'});
+ }
+ return {mount,compareFinding};
 })();

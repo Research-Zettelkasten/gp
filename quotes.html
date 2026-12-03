@@ -161,7 +161,7 @@
 <script defer src="collections-files.js?v=20261203jobs"></script>
 <script defer src="job-match-core.js?v=20261203jobs"></script>
 <script defer src="job-match-review.js?v=20261203jobs"></script>
-<script src="report-review.js?v=20261202payments" defer></script>
+<script src="report-review.js?v=20261203jobs" defer></script>
 </head>
 <body class="min-h-screen flex flex-col gp-app">
 
@@ -1413,6 +1413,7 @@
         GPJobReview.mount(supabaseClient,activePortalUser,quotesState,reportDoc);
         const review=window.GPReportReview.mount(document.getElementById('quoteReportReview'),supabaseClient,true,{
           collections:activePortalUser.perm_admin||activePortalUser.perm_collections,
+          compareInvoices:GPJobReview.compareFinding,
           callbackFor(r){
             if(r.origin!=='Mainstreet quote')return null;
             const q=quotesState.find(q=>String(q.quote_number)===r.doc && q.customer_name.trim().toUpperCase()===r.customer.trim().toUpperCase()&&
