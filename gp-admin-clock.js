@@ -55,7 +55,7 @@ function mount(options){
       id('gpClockStatus').textContent='Confirm that the open lunch should end at clock-out, or review the lunch punches first.';id('gpClockCloseLunch').focus();return;
     }
     const custom=id('gpClockMode').value==='custom';
-    const options={employeeId:selected.auth_user_id,startedAtMs:Number(selected.started_at_ms),effectiveStartedAtMs:Date.parse(selected.approved_clock_in_at||''),
+    const options={employeeId:selected.clock_key||selected.auth_user_id,startedAtMs:Number(selected.started_at_ms),effectiveStartedAtMs:Date.parse(selected.approved_clock_in_at||''),
       reason:id('gpClockReason').value,endedAt:custom?new Date(id('gpClockEnd').value).toISOString():null,
       closeLunch:id('gpClockCloseLunch').checked};
     setBusy(true);id('gpClockStatus').textContent='Saving the shift and audit record…';

@@ -181,8 +181,9 @@
         if (lunchBack && (Date.parse(lunchBack) <= Date.parse(lunchOut) || Date.parse(lunchBack) > Date.now())) {
           throw Error('Lunch Back must be after Lunch Out and cannot be in the future.');
         }
-        const { data, error } = await client.rpc('gp_admin_correct_live_lunch', {
-          p_employee_id: row.auth_user_id,
+        const target = GP_CLOCK.targetArgs(row.clock_key || row.auth_user_id);
+        const { data, error } = await client.rpc(GP_CLOCK.targetRpc('gp_admin_correct_live_lunch', target), {
+          ...target,
           p_expected_start_ms: Number(row.started_at_ms),
           p_expected_approved_start: row.approved_clock_in_at ?? null,
           p_expected_lunch_out: row.lunch_out_at ?? null,

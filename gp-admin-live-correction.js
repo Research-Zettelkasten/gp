@@ -11,9 +11,10 @@
   const revision=++openRevision;returnFocus=button;row=null;get('gpLiveCorrectionForm').reset();message('Checking the active punch…');get('gpLiveCorrectionApply').disabled=true;
   get('gpLiveCorrectionRecorded').textContent='';get('gpLiveCorrectionPreview').textContent='';get('gpLiveCorrectionEmployee').textContent='';get('gpLiveCorrectionDialog').showModal();
   try{
-   const r=await config.client.from('active_time_sessions').select('*').eq('auth_user_id',button.dataset.correctClockUser).maybeSingle();if(revision!==openRevision)return;if(r.error)throw r.error;
-   if(!r.data||Number(r.data.started_at_ms)!==Number(button.dataset.correctClockStart))throw Error('This live shift changed or ended. Close this window and refresh.');
-   row=r.data;get('gpLiveCorrectionEmployee').textContent=row.employee_name;get('gpLiveCorrectionRecorded').textContent='Original recorded punch: '+stamp(row.started_at)+(row.approved_clock_in_at?' · Currently approved: '+stamp(row.approved_clock_in_at):'');
+   const active=await GP_CLOCK.readActive(config.client,button.dataset.correctClockUser);
+   if(revision!==openRevision)return;
+   if(!active||Number(active.started_at_ms)!==Number(button.dataset.correctClockStart))throw Error('This live shift changed or ended. Close this window and refresh.');
+   row=active;get('gpLiveCorrectionEmployee').textContent=row.employee_name;get('gpLiveCorrectionRecorded').textContent='Original recorded punch: '+stamp(row.started_at)+(row.approved_clock_in_at?' · Currently approved: '+stamp(row.approved_clock_in_at):'');
    get('gpLiveCorrectionTime').value=GP_CLOCK.localInput(GP_TIME.effectiveStart(row));get('gpLiveCorrectionTime').max=GP_CLOCK.localInput(Date.now());get('gpLiveCorrectionTimezone').textContent='Entry shown in '+Intl.DateTimeFormat().resolvedOptions().timeZone+'. Recorded punch shown in America/New_York.';
    get('gpLiveCorrectionApply').disabled=false;message('');preview();get('gpLiveCorrectionTime').focus();
   }catch(error){message(error.message||'Could not verify this active punch.');}
@@ -27,7 +28,8 @@
    e.preventDefault();if(busy||!row)return;busy=true;get('gpLiveCorrectionApply').disabled=true;get('gpLiveCorrectionCancel').disabled=true;message('Saving correction and audit record…');
    try{
     const requested=new Date(get('gpLiveCorrectionTime').value);if(!Number.isFinite(+requested)||+requested>Date.now())throw Error('Choose an actual start that is not in the future.');
-    const r=await config.client.rpc('gp_admin_correct_live_clock_in',{p_employee_id:row.auth_user_id,p_expected_start_ms:Number(row.started_at_ms),p_requested_at:requested.toISOString(),p_reason:get('gpLiveCorrectionReason').value.trim()});
+    const target=GP_CLOCK.targetArgs(row.clock_key||row.auth_user_id);
+    const r=await config.client.rpc(GP_CLOCK.targetRpc('gp_admin_correct_live_clock_in',target),{...target,p_expected_start_ms:Number(row.started_at_ms),p_requested_at:requested.toISOString(),p_reason:get('gpLiveCorrectionReason').value.trim()});
     if(r.error)throw Error(r.error.code==='PGRST202'?'Run the navigation and administrator live-correction SQL update before applying this change.':r.error.message);
     if(r.data?.applied_to!=='active_shift')throw Error('The database did not confirm this correction. Refresh and verify the live punch.');
     dialog.close();config.onSaved?.('Clock-in corrected. Live hours recalculated and original punch retained.');window.GP_CLOCK_IN?.refreshAdmin?.().catch(()=>{});

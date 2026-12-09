@@ -677,14 +677,14 @@
 <script src="gp-shift-history.js?v=20261202"></script>
 <script src="gp-ux.js?v=20261202help" defer></script>
 <script src="gp-time-core.js?v=20261123c"></script>
-<script src="gp-admin-live-correction.js?v=20261123d"></script>
-<script src="gp-admin-live-lunch.js?v=20261123g"></script>
+<script src="gp-admin-live-correction.js?v=20261209a"></script>
+<script src="gp-admin-live-lunch.js?v=20261209a"></script>
 <link rel="stylesheet" href="gp-admin-live-correction.css?v=20261123g">
 <script src="gp-clock-in-change.js?v=20261123e"></script>
 <link rel="stylesheet" href="gp-clock-in-change.css?v=20261123i">
 <script src="gp-lunch-requests.js?v=1" defer></script>
-<script src="gp-clock.js?v=20261123b"></script>
-<script src="gp-admin-clock.js?v=20261123b"></script>
+<script src="gp-clock.js?v=20261209a"></script>
+<script src="gp-admin-clock.js?v=20261209a"></script>
 <script src="gp-admin-clock-review.js?v=20261124"></script>
 <link rel="stylesheet" href="gp-clock.css?v=20261123a">
 <link rel="stylesheet" href="gp-time-history.css?v=20261124">
@@ -2032,14 +2032,15 @@
     function renderActiveTimeMonitor(){
       const body=document.getElementById("adminActiveTimeTable");if(!body)return;
       const active=getActiveClockRows().sort((a,b)=>String(a.employee_name).localeCompare(String(b.employee_name)));
-      const fingerprint=JSON.stringify([activeTimeSessionsConfirmed,active.map(e=>[e.auth_user_id,e.employee_name,e.department,e.started_at_ms,e.started_at,e.approved_clock_in_at,e.lunch_out_at,e.lunch_in_at,e.break_minutes,e.location,e.coords])]);
+      const fingerprint=JSON.stringify([activeTimeSessionsConfirmed,active.map(e=>[e.auth_user_id,e.profile_id,e.employee_name,e.department,e.started_at_ms,e.started_at,e.approved_clock_in_at,e.lunch_out_at,e.lunch_in_at,e.break_minutes,e.location,e.coords])]);
       if(body._gpFingerprint!==fingerprint){body._gpFingerprint=fingerprint;body.innerHTML=active.map(e=>{
+        const clockKey = e.clock_key || e.auth_user_id;
         const ms=Date.parse(e.approved_clock_in_at||"")||Number(e.started_at_ms||Date.parse(e.started_at||""))||Date.now();
         const {hours:elapsed,breakMinutes:unpaid,onLunch}=GP_CLOCK.preview(e);
         const started=new Date(ms);
         const status=onLunch?`<span class="badge badge-warn">On Lunch</span>`:e.lunch_in_at?`<span class="badge badge-ok">Lunch: ${unpaid}m</span>`:'<span class="badge badge-navy">No lunch yet</span>';
         const map=e.coords?`<a class="map-link" href="https://www.google.com/maps?q=${encodeURIComponent(e.coords)}" target="_blank" rel="noopener noreferrer">[Map Pin]</a>`:"";
-        return `<tr><td><b>${GP.escapeHtml(e.employee_name||"Unknown")}</b></td><td>${GP.escapeHtml(e.department||"")}</td><td class="mono">${started.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}</td><td class="mono" style="font-weight:800;color:var(--green);"><span data-live-hours>${format00(elapsed)}</span> hrs</td><td>${status}</td><td style="font-size:11px;">${GP.escapeHtml(e.location||"Location unavailable")} ${map}</td><td>${activeTimeSessionsConfirmed&&e.auth_user_id?`<div class="gp-live-clock-actions"><button type="button" class="gp-clock-action" data-correct-clock-user="${GP.escapeHtml(e.auth_user_id)}" data-correct-clock-start="${Number(e.started_at_ms)}">Correct clock-in</button><button type="button" class="gp-clock-action" data-correct-lunch-user="${GP.escapeHtml(e.auth_user_id)}" data-correct-lunch-start="${Number(e.started_at_ms)}">Correct Lunch</button><button type="button" class="gp-clock-action" data-location-request-user="${GP.escapeHtml(e.auth_user_id)}" data-location-request-start="${Number(e.started_at_ms)}">Request Location</button><button type="button" class="gp-clock-action" data-clock-user="${GP.escapeHtml(e.auth_user_id)}" data-clock-start="${Number(e.started_at_ms)}">Clock Out</button></div>`:'<span class="badge badge-warn">Refresh required</span>'}</td></tr>`;
+        return `<tr><td><b>${GP.escapeHtml(e.employee_name||"Unknown")}</b></td><td>${GP.escapeHtml(e.department||"")}</td><td class="mono">${started.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}</td><td class="mono" style="font-weight:800;color:var(--green);"><span data-live-hours>${format00(elapsed)}</span> hrs</td><td>${status}</td><td style="font-size:11px;">${GP.escapeHtml(e.location||"Location unavailable")} ${map}</td><td>${activeTimeSessionsConfirmed&&clockKey?`<div class="gp-live-clock-actions"><button type="button" class="gp-clock-action" data-correct-clock-user="${GP.escapeHtml(clockKey)}" data-correct-clock-start="${Number(e.started_at_ms)}">Correct clock-in</button><button type="button" class="gp-clock-action" data-correct-lunch-user="${GP.escapeHtml(clockKey)}" data-correct-lunch-start="${Number(e.started_at_ms)}">Correct Lunch</button>${e.auth_user_id ? `<button type="button" class="gp-clock-action" data-location-request-user="${GP.escapeHtml(e.auth_user_id)}" data-location-request-start="${Number(e.started_at_ms)}">Request Location</button>` : ""}<button type="button" class="gp-clock-action" data-clock-user="${GP.escapeHtml(clockKey)}" data-clock-start="${Number(e.started_at_ms)}">Clock Out</button></div>`:'<span class="badge badge-warn">Refresh required</span>'}</td></tr>`;
       }).join("")||`<tr><td colspan="7" style="text-align:center;color:var(--muted);">${activeTimeSessionsConfirmed?"No employees are currently clocked in.":"Active shifts could not be verified. Refresh before making changes."}</td></tr>`;}
       const cells=body.querySelectorAll('[data-live-hours]');active.forEach((e,i)=>{if(!cells[i])return;const value=format00(GP_CLOCK.preview(e).hours);if(cells[i].textContent!==value)cells[i].textContent=value;});
     }
@@ -2361,8 +2362,8 @@
       // Never recreate a selected employee option on refresh:
       // doing so silently selects the first staff member while the supervisor is typing.
       const shiftSelect = document.getElementById("addShiftEmpSelect");
-      const employeeChoices = usersList.filter(u => isActiveEmployee(u) && u.employee_name).sort((a,b)=>String(a.employee_name).localeCompare(String(b.employee_name))).map(u => ({
-        value: String(u.employee_name),
+      const employeeChoices = usersList.filter(u => isActiveEmployee(u) && u.id != null && u.employee_name).sort((a,b)=>String(a.employee_name).localeCompare(String(b.employee_name))).map(u => ({
+        value: String(u.id),
         text: `${u.employee_name} (${u.department || "Operations"})`
       }));
       const currentValues = Array.from(shiftSelect.options).slice(1).map(o => `${o.value}\u0000${o.text}`).join("\u0001");
@@ -2689,7 +2690,8 @@
       showAdminSubTab('adminTimePane', document.getElementById('adminSubBtnTime'));
       openAddMissingShiftModal();
       if (targetEmp) {
-        document.getElementById("addShiftEmpSelect").value = targetEmp;
+        const matches = usersList.filter(u => isActiveEmployee(u) && u.employee_name === targetEmp);
+        document.getElementById("addShiftEmpSelect").value = matches.length === 1 ? String(matches[0].id) : "";
       }
     };
 
@@ -2781,7 +2783,9 @@
     window.saveAdminAddedShift = async function() {
       const button = document.getElementById("saveAdminAddedShiftButton");
       if (button.disabled) return;
-      const empName = document.getElementById("addShiftEmpSelect").value;
+      const profileId = document.getElementById("addShiftEmpSelect").value;
+      const empObj = usersList.find(u => isActiveEmployee(u) && String(u.id) === profileId);
+      const empName = empObj?.employee_name;
       const date = document.getElementById("addShiftDate").value;
       const start = document.getElementById("addShiftStart").value;
       const end = document.getElementById("addShiftEnd").value;
@@ -2793,13 +2797,11 @@
         if (!reason || reason.length > 500) return alert("Enter an audit reason (1–500 characters).");
         if (Number(document.getElementById("addShiftBreak").value || 0) !== 0 || document.getElementById("addShiftLunchOut").value || document.getElementById("addShiftLunchBack").value)
           return alert("Clear the lunch fields in completed-shift mode first. For active shifts, use the live lunch controls.");
-        const matches = usersList.filter(u => u.employee_name === empName && u.active !== false && !u.archived_at);
-        if (matches.length !== 1 || !matches[0].auth_user_id) return alert("Select an unambiguous active employee with a linked login.");
         button.disabled = true;
         try {
           requireManagementCloud();
-          const {data,error} = await supabaseClient.rpc("gp_admin_start_active_shift", {
-            p_employee_id: matches[0].auth_user_id, p_work_date: date, p_clock_in: start, p_reason: reason
+          const {data,error} = await supabaseClient.rpc("gp_admin_start_profile_shift", {
+            p_profile_id: profileId, p_work_date: date, p_clock_in: start, p_reason: reason
           });
           if (error) throw error;
           if (data?.ok !== true) throw new Error("The server did not confirm the active shift.");
@@ -2816,11 +2818,10 @@
       if (!reason) return alert("Please enter an Audit Reason for manually adding this shift.");
       if(calculated.breakMinutes===0 && reason.length<10)
         return alert("For a shift without lunch, enter at least 10 characters describing the verified no-lunch exception.");
-      const empObj = usersList.find(u => isActiveEmployee(u) && u.employee_name === empName);
-      if (!empObj) return alert("That employee was removed or renamed. Please select them again.");
       const supervisor = activeUser ? activeUser.employee_name : "Admin";
       const record = {
         employee_name: empName, department: empObj.department,
+        ...(empObj.auth_user_id ? { auth_user_id: empObj.auth_user_id } : { profile_id: profileId }),
         work_date: date, clock_in: start, clock_out: end,
         lunch_out_time: calculated.lunchOut, lunch_in_time: calculated.lunchBack,
         break_minutes: calculated.breakMinutes, decimal_hours: calculated.hours,
