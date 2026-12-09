@@ -2,10 +2,20 @@
 (function clockCore(){
   'use strict';
   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const rosterKey = /^profile:([1-9]\d*)$/;
+  function targetArgs(key) {
+    const roster = rosterKey.exec(key);
+    if (roster) return {p_profile_id: roster[1]};
+    if (key != null && !uuid.test(key)) throw Error('Select a confirmed employee shift.');
+    return {p_employee_id: key ?? null};
+  }
+  function targetRpc(name, args) {
+    return Object.hasOwn(args, 'p_profile_id') ? name + '_for_profile' : name;
+  }
   function validate(options,now=Date.now()){
     const o=options||{},start=Number(o.startedAtMs),admin=o.employeeId!=null;
     if(!Number.isSafeInteger(start)||start<=0)throw new Error('Refresh the active shift before clocking out.');
-    if(admin&&!uuid.test(o.employeeId))throw new Error('Select a confirmed employee account.');
+    const target=targetArgs(o.employeeId);
     const reason=String(o.reason||'').trim(),noLunch=String(o.noLunchReason||'').trim();
     if(admin&&(reason.length<10||reason.length>500))throw new Error('Enter an audit reason of 10–500 characters.');
     if(noLunch.length>1000)throw new Error('The no-lunch explanation must be 1,000 characters or fewer.');
@@ -13,7 +23,7 @@
     if(!Number.isFinite(end)||end<=effective||end>now+1000)throw new Error('Clock-out must be after clock-in and cannot be in the future.');
     if(end-effective>=24*3600000)throw new Error('Choose the actual end time within 24 hours of clock-in; older shifts need a timecard review.');
     if(!admin&&o.endedAt)throw new Error('Employee clock-out uses the server’s current time.');
-    return {p_expected_start_ms:start,p_employee_id:admin?o.employeeId:null,p_ended_at:admin&&o.endedAt?new Date(end).toISOString():null,
+    return {p_expected_start_ms:start,...target,p_ended_at:admin&&o.endedAt?new Date(end).toISOString():null,
       p_reason:reason,p_no_lunch_reason:noLunch,p_close_lunch:admin&&o.closeLunch===true,
       p_location:String(o.location||'').slice(0,500),p_coords:String(o.coords||'').slice(0,100)};
   }
@@ -31,12 +41,14 @@
   }
   async function readActive(client,userId){
     if(!client)throw new Error('Reconnect to GLASSPRO before reviewing an active shift.');
-    const {data,error}=await confirmedWithin(client.from('active_time_sessions').select('*').eq('auth_user_id',userId).maybeSingle());
+    const target=targetArgs(userId);
+    const lookup=target.p_profile_id ? ['profile_id',target.p_profile_id] : ['auth_user_id',userId];
+    const {data,error}=await confirmedWithin(client.from('active_time_sessions').select('*').eq(...lookup).maybeSingle());
     if(error)throw error;return data||null;
   }
   async function finishShift(client,options){
     if(!client)throw new Error('Reconnect before clocking out. Your active shift has been preserved.');
-    const payload=validate(options),{data,error}=await confirmedWithin(client.rpc('gp_finish_active_shift',payload));
+    const payload=validate(options),{data,error}=await confirmedWithin(client.rpc(targetRpc('gp_finish_active_shift',payload),payload));
     if(error){
       if(error.code==='PGRST202'||/could not find.*gp_finish_active_shift|function.*gp_finish_active_shift.*does not exist/i.test(error.message||''))
         throw new Error('The clock-out update is not installed in Supabase yet. Run the supplied 2026-11-16-admin-clock-out.sql migration first.');
@@ -50,15 +62,17 @@
     return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
   }
   async function savedTimecards(client,employeeId,start){
-    const {data,error}=await confirmedWithin(client.rpc('gp_saved_timecards_for_session',{p_employee_id:employeeId,p_expected_start_ms:start}));
+    const target=targetArgs(employeeId);
+    const {data,error}=await confirmedWithin(client.rpc(targetRpc('gp_saved_timecards_for_session',target),{...target,p_expected_start_ms:start}));
     if(error?.code==='PGRST202')return null;if(error)throw error;return Array.isArray(data)?data:[];
   }
   async function clearSaved(client,o){
-    if(!uuid.test(o.employeeId)||!Number.isSafeInteger(o.startedAtMs)||!/^\d+$/.test(String(o.timeLogId||'')))throw Error('Select a confirmed employee shift and existing timecard.');
+    if(!o.employeeId||!Number.isSafeInteger(o.startedAtMs)||!/^\d+$/.test(String(o.timeLogId||'')))throw Error('Select a confirmed employee shift and existing timecard.');
     if(String(o.reason||'').trim().length<10||String(o.reason||'').trim().length>500)throw Error('Enter an audit reason of 10–500 characters.');
-    const {data,error}=await confirmedWithin(client.rpc('gp_clear_saved_active_shift',{p_employee_id:o.employeeId,p_expected_start_ms:o.startedAtMs,p_time_log_id:o.timeLogId,p_reason:o.reason.trim()}));
+    const target=targetArgs(o.employeeId);
+    const {data,error}=await confirmedWithin(client.rpc(targetRpc('gp_clear_saved_active_shift',target),{...target,p_expected_start_ms:o.startedAtMs,p_time_log_id:o.timeLogId,p_reason:o.reason.trim()}));
     if(error)throw error;if(data?.ok!==true)throw Error('The saved timecard was not confirmed.');return data;
   }
-  globalThis.GP_CLOCK=Object.freeze({validate,preview,readActive,finishShift,localInput,savedTimecards,clearSaved});
+  globalThis.GP_CLOCK=Object.freeze({targetArgs,targetRpc,validate,preview,readActive,finishShift,localInput,savedTimecards,clearSaved});
 })();
 

@@ -45,3 +45,18 @@ test('all frontend scripts parse and local assets exist',()=>{
   }
 });
 
+
+test('roster-only clock-out uses the selected profile and still requires an administrator reason', async () => {
+  let request;
+  const client = {rpc: async (name, args) => {
+    request = {name, args};
+    return {data: {ok: true}};
+  }};
+  const shift = {employeeId: 'profile:701', startedAtMs: Date.now() - 3600000};
+  await assert.rejects(clock.finishShift(client, shift), /audit reason/);
+  await clock.finishShift(client, {...shift, reason: 'Verified the employee finished work'});
+  assert.equal(request.name, 'gp_finish_active_shift_for_profile');
+  assert.equal(request.args.p_profile_id, '701');
+  assert.equal(Object.hasOwn(request.args, 'p_employee_id'), false);
+  assert.throws(() => clock.targetArgs('profile:'), /confirmed employee/);
+});
