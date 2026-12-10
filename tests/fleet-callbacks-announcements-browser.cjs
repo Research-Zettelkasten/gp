@@ -8,6 +8,7 @@ const fixture = require('./fixtures/clock-browser-mock.cjs') + String.raw`
 (() => {
   const original = window.supabase.createClient;
   const sample = {
+    vehicle_inspections:[{id:1,inspection_date:"2026-11-18",employee_name:"Inspection fixture",make:"Sample",model:"Truck",license_plate:"SHOP-1",mileage:120,issues_count:0}],
     fleet_vehicles: [
       {id:12,unit_name:'Shop Truck',make:'Sample',model:'Truck',license_plate:'SHOP-1',current_mileage:120,asset_type:'vehicle'},
       {id:13,unit_name:'Haul Trailer',make:'Sample',model:'Trailer',license_plate:'HAUL-1',asset_type:'trailer',tag_expires_on:'2020-11-19'}
@@ -19,12 +20,13 @@ const fixture = require('./fixtures/clock-browser-mock.cjs') + String.raw`
   };
   const stored = JSON.parse(localStorage.getItem('gpFixtureAnnouncements') || '[]');
   sample.gp_announcements = stored;
-  window.__fixture = sample;
+  window.__fixture = sample;window.__inspectionReads=0;
   window.__uploads = [];
   window.__pushCalls = [];
   window.supabase.createClient = () => {
     const client = original(), from = client.from.bind(client);
     client.from = table => {
+      if(table==="vehicle_inspections")window.__inspectionReads++;
       if (!(table in sample)) return from(table);
       const conditions = [];
       let action, payload, offset = 0;
@@ -135,6 +137,13 @@ const fixture = require('./fixtures/clock-browser-mock.cjs') + String.raw`
     const truck = page.locator('#fleetGarageTable tr').filter({hasText:'Shop Truck'});
     const trailer = page.locator('#fleetGarageTable tr').filter({hasText:'Haul Trailer'});
     await truck.waitFor();
+    assert.equal(await page.evaluate(()=>window.__inspectionReads),0);
+    await page.goto(base+'/fleet.html?history#historyPane');
+    await page.locator('#employeeVehicleInfoTable').getByText('Inspection fixture').waitFor();
+    await page.locator('#refreshInspectionHistory').click();
+    await page.waitForFunction(()=>window.__inspectionReads===2);
+    await page.goto(base+'/fleet.html#garagePane');
+    await truck.waitFor();
     assert.match(await trailer.textContent(),/Expired/);
     await page.locator('#fleetAssetFilter').selectOption('trailer');
     assert.equal(await truck.count(),0);
@@ -177,6 +186,22 @@ const fixture = require('./fixtures/clock-browser-mock.cjs') + String.raw`
     assert.equal(await page.evaluate(()=>window.__fixture.outstanding_quotes[0].status),'admin_review');
     await page.locator('#boardStatusFilter').selectOption('MANAGER');
     assert.match(await rows.first().textContent(),/Manager close requested/);
+
+    await page.evaluate(async()=>{
+      const template=window.__fixture.outstanding_quotes[0];
+      for(let i=1;i<=55;i++)window.__fixture.outstanding_quotes.push({...template,quote_number:900+i,customer_name:'Page fixture '+i,status:'open',call_data:{}});
+      await refreshQuoteRecords();
+    });
+    await page.locator('#callbackResetFilters').click();
+    await page.locator('#boardSearchInput').fill('Page fixture');
+    assert.equal(await rows.count(),50);
+    await page.locator('#quoteNext').click();
+    assert.equal(await rows.count(),5);
+    assert.equal(await page.locator('#quotePageRange').textContent(),'51–55 of 55');
+    await page.locator('#boardSearchInput').fill('Page fixture 55');
+    assert.equal(await rows.count(),1);
+    assert.match(await rows.textContent(),/Page fixture 55/);
+    assert.equal(await page.locator('#quotePager').isVisible(),false);
 
     await page.goto(base+'/admin.html#adminOverviewPane');
     await page.locator('#gpAnnouncementForm [name=title]').fill('Synthetic staff announcement');

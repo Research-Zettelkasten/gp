@@ -4,10 +4,10 @@
 let user=null,client=null,getTime=()=>[],saved=GP_HOME_CORE.normalize({}),draft=null,session=null,summaryReady=false,shiftReady=false,saving=false,request=0;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const mountNode=()=>document.getElementById('gp2StandaloneHome')||document.getElementById('gp2EmployeeHome');
-async function loadPrefs(){
+async function loadPrefs(preferences){
   const ticket=++request;
   try{
-    const {data,error}=await client.from('portal_preferences').select('ui_preferences').eq('auth_user_id',user.auth_user_id).maybeSingle();
+    const {data,error}=await (preferences||client.from('portal_preferences').select('ui_preferences').eq('auth_user_id',user.auth_user_id).maybeSingle());
     if(!error&&ticket===request&&!draft&&data?.ui_preferences?.home){saved=GP_HOME_CORE.normalize(data.ui_preferences.home);render();}
   }catch{}
 }
@@ -61,7 +61,7 @@ function render(){
     }catch(e){saving=false;render();mount.querySelector('#gp2HomeStatus').textContent='Your layout was not saved: '+String(e.message||e);}
   };
 }
-function mount(p,fn,c){user=p;getTime=fn||(()=>[]);client=c||globalThis.GP_HOME_CLIENT;summaryReady=true;render();if(client)loadPrefs();}
+function mount(p,fn,c,preferences){user=p;getTime=fn||(()=>[]);client=c||globalThis.GP_HOME_CLIENT;summaryReady=true;render();if(client)loadPrefs(preferences);}
 function updateData(state){if('session'in state){session=state.session;shiftReady=state.shiftReady!==false;}if('summaryReady'in state)summaryReady=state.summaryReady===true;if(!draft)render();}
 globalThis.GP_HOME={mount,render,updateData};
 })();
