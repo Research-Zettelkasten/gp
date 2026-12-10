@@ -46,14 +46,28 @@ window.GPAccountReview = (() => {
       byId('accountEffect').textContent={queue:'This adds one account to review and pauses individual invoice outreach.',complete:'This ends account-level handling. Eligible invoices return to the usual follow-up queue.',note:'The note is visible to staff across this customer’s invoices.'}[action]||'';
       byId('saveAccountWork').textContent={queue:'Save note & queue account',complete:'Save note & complete review',note:'Save internal note'}[action]||'Save';
     }
+    async function readNotes(c){
+      const members=accountCases(c),names=new Set(members.map(x=>exact(x.customer_name)));
+      const ambiguous=new Set(state.cases.filter(x=>!x.legacy_linked_to&&key(x)!==key(c)).map(x=>exact(x.customer_name)));
+      const legacyNames=[...new Set(members.filter(x=>!ambiguous.has(exact(x.customer_name))).map(x=>x.normalized_customer).filter(Boolean))];
+      const query=()=>db().from('collection_account_notes').select('*');
+      const queries=[];
+      if(c.customer_id)queries.push(query().eq('customer_id',c.customer_id));
+      if(legacyNames.length)queries.push(query().in('normalized_customer',legacyNames));
+      const results=await Promise.all(queries.map(q=>q.order('created_at',{ascending:false}).order('id',{ascending:false}).limit(300)));
+      const notes=new Map();
+      for(const result of results){
+        if(result.error)throw result.error;
+        for(const n of result.data||[]){
+          if((n.customer_id&&n.customer_id===c.customer_id)||(!n.customer_id&&names.has(exact(n.customer_name))&&!ambiguous.has(exact(n.customer_name))))notes.set(n.id,n);
+        }
+      }
+      return [...notes.values()].sort((a,b)=>b.created_at.localeCompare(a.created_at)||Number(b.id)-Number(a.id)).slice(0,300);
+    }
     async function history(c) {
       const version=++reading, host=byId('accountWorkHistory');host.textContent='Loading notes…';
-      let q=db().from('collection_account_notes').select('customer_id,customer_name,created_at,subject,note,recorded_by');
-      q=c.customer_id?q.eq('customer_id',c.customer_id):q.eq('normalized_customer',c.normalized_customer);
       try {
-        const {data,error}=await q.order('created_at',{ascending:false}).order('id',{ascending:false}).limit(300);
-        if(version!==reading)return;if(error)throw error;
-        const notes=(data||[]).filter(n=>c.customer_id||(!n.customer_id&&exact(n.customer_name)===exact(c.customer_name)));
+        const notes=await readNotes(c);if(version!==reading)return;
         host.replaceChildren();
         for(const n of notes){const item=node('div','');item.className='col-history-entry';
           item.append(node('strong',n.subject||'Account note'),node('small',staffName(n.recorded_by)+' · '+date(n.created_at)),node('p',n.note));host.append(item);}
@@ -112,7 +126,7 @@ window.GPAccountReview = (() => {
       dialog.addEventListener('close',()=>{reading++;});
       byId('reloadAccount').onclick=async()=>{try{const action=byId('accountIntent').value;await refresh();open(selected,action,true);}catch(e){byId('accountMsg').textContent=e.message;}};
     }
-    return {render,open,bind};
+    return {render,open,bind,readNotes};
   }
   return {create,key};
 })();

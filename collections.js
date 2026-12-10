@@ -127,6 +127,7 @@ async function readCollections(){
  $('queueAging').disabled=!aging;if(!aging)$('queueAging').value='all';
  state.credits=evidence.filter(r=>r.import_id===latestQbo?.id&&Number(r.open_balance)<0);
  state.reconciliationRuns=runs.data||[];
+ if(state.currentCase)updateAccountBanner(state.currentCase);
  accountReview.render();renderMetrics();renderFreshness();renderLegacyProgress();
  if(state.tab==='queue')renderQueue();
  if(state.tab==='reconcile'){renderReconciliation();renderAutomaticReview();UploadReview.reconcile();}
@@ -230,11 +231,20 @@ async function saveSnapshot(e){e.preventDefault();const p=state.pendingImport;if
   const saved=state.imports.find(i=>i.id===id);message(`Saved ${result.rows} records.${result.historical_only?' Older report retained as history.':` ${saved?.auto_archived_count||0} automatically archived · ${saved?.auto_reopened_count||0} reopened · ${saved?.auto_review_count||0} need review. Notes and source history retained.`}`);
  }catch(e){const missing=e.code==='PGRST202'||e.code==='42703';message(missing?'Install supabase/migrations/2026-11-18-collections-intelligence.sql in Supabase SQL Editor, then retry.':`${e.message||'Import failed'}. An unfinished batch cannot update the queue.`,true);}finally{state.busy=false;$('saveImport').disabled=false;$('cancelImport').disabled=false;}
 }
+function updateAccountBanner(c){
+ const row=state.accountReviews.get(accountKey(c));const banner=$('caseAccountBanner');
+ banner.hidden=!row?.in_review;
+ if(row?.in_review){
+  banner.textContent='This account is being handled as a whole. Individual invoice outreach is paused.';
+  $('callScript').textContent=banner.textContent;
+ }
+}
 function renderCase(c){state.returnFocus=document.activeElement;state.currentCase=c;$('caseMessage').textContent='';renderCaseIntelligence(c);$('caseTitle').textContent=queueCustomer(c);$('caseSubtitle').textContent=`Invoice ${c.invoice_number||'un-numbered'} · ${readableStatus(c.status)} · ${casePriority(c)} priority`;
  const facts=[['Eligible follow-up amount',assessment(c).callAmount>0?dollars(assessment(c).callAmount):contactStatus(assessment(c))],['GlassQuest baseline',dollars(c.glassquest_balance)],['Mainstreet balance',dollars(c.mainstreet_balance)],['QBO open balance',dollars(c.qbo_balance)],['Phone',c.phone||'Not in export'],['Contact',c.contact||'Not in export'],['Customer address',[c.street_address,c.city,c.state_code,c.zip_code].filter(Boolean).join(', ')||'Not in export'],['Last purchase (Mainstreet)',c.last_purchase_text||'Not in export'],['Last payment (Mainstreet)',c.last_payment_text||'Not in export'],['EDI status',c.edi_status||'Not in export'],['EDI activity',c.edi_activity||'Not in export'],['Mainstreet imported note',c.source_collection_notes||'No note in this export'],['QBO store',c.qbo_store_name||'Not in export'],['Invoice date',formatDate(c.invoice_date)],['Due date',formatDate(c.due_date)],['Source missing from latest export',sourceCoverage(c).join(' + ')||'None'],['QBO days past due',assessment(c).overdue??'Unavailable'],['Last Mainstreet import',relative(c.mainstreet_seen_at)],['Last QBO import',relative(c.qbo_seen_at)],['Assigned to',state.staff.find(x=>x.auth_user_id===c.assigned_to)?.employee_name||(c.assigned_to?'Staff member':'Not assigned')],['Accounting fixes still needed',pendingSystems(c).join(' + ')||'None']];
  $('caseFacts').innerHTML=facts.map(([k,v])=>`<div class="col-case-fact"><small>${safe(k)}</small><b>${safe(v)}</b></div>`).join('');
  const eligibility=assessment(c);
  $('callScript').textContent=eligibility.callAmount>0?`Hello, this is [your name] calling from GLASSPRO regarding invoice ${c.invoice_number||'[invoice reference]'}. Our QBO report shows ${dollars(eligibility.callAmount)} open. Has a payment been sent or is there an issue we can help resolve?`:`Hold customer outreach. ${contactStatus(eligibility)}. Review the invoice evidence before calling.`;
+ updateAccountBanner(c);
  if(eligibility.holds.length){const reminder=document.createElement('p');reminder.textContent=eligibility.holds.join(' · ');$('caseIntelligence').append(reminder);}
  if(eligibility.credit)$('caseIntelligence').insertAdjacentHTML('beforeend',creditDetail(eligibility.credit));
  const reportLinks=$('caseReportLinks');reportLinks.replaceChildren();
@@ -245,7 +255,7 @@ function renderCase(c){state.returnFocus=document.activeElement;state.currentCas
    const result=document.createElement('p');result.className='col-secondary';
    reportLinks.append(result,reportLink);
    window.GPReportReview.preview(result,supabaseClient,false,c.invoice_number,queueCustomer(c),()=>{
-     if(state.currentCase?.id===c.id) $('callScript').textContent='Check the dated reconciliation evidence and current source balance before customer contact.';
+     if(state.currentCase?.id===c.id&&!state.accountReviews.get(accountKey(c))?.in_review) $('callScript').textContent='Check the dated reconciliation evidence and current source balance before customer contact.';
    });
  }
  $('actionNote').value='';$('actionAmount').value='';
@@ -270,8 +280,8 @@ function formatActivityDetail(k,v){const labels={channel:'Method',outcome:'Outco
 async function loadCaseHistory(id){const {data,error}=await supabaseClient.from('collection_actions').select('action_type,note,details,amount,recorded_by,created_at,next_follow_up,needs_mainstreet_update,needs_qbo_update').eq('case_id',id).order('created_at',{ascending:false}).limit(300);if(error)throw error;
  if(!state.currentCase||state.currentCase.id!==id)return;state.currentActivities=data||[];
  $('caseHistory').innerHTML=state.currentActivities.map(a=>{const user=state.staff.find(s=>s.auth_user_id===a.recorded_by)?.employee_name||'Employee';const details=Object.entries(a.details||{}).filter(([k,v])=>v!==null&&v!==undefined&&String(v).trim()!=='');return `<div class="col-history-entry"><strong>${safe(a.action_type.replace(/_/g,' '))}</strong> · ${safe(user)} <small>${safe(relative(a.created_at))}${a.amount!==null?' · '+safe(dollars(a.amount)):''}${a.next_follow_up?' · Follow up '+safe(formatDate(a.next_follow_up)):''}</small>${details.length?`<div class="col-details">${details.map(([k,v])=>`<span>${safe(formatActivityDetail(k,v))}</span>`).join('')}</div>`:''}${a.note?`<p>${safe(a.note)}</p>`:''}</div>`;}).join('')||'<p class="col-secondary">No invoice activity recorded yet.</p>';}
-async function loadAccountNotes(c){const {data,error}=await supabaseClient.from('collection_account_notes').select('*').eq('normalized_customer',c.normalized_customer).order('created_at',{ascending:false}).limit(300);if(error)throw error;
- if(!state.currentCase||state.currentCase.id!==c.id)return;state.currentAccountNotes=data||[];
+async function loadAccountNotes(c){const notes=await accountReview.readNotes(c);
+ if(state.currentCase?.id!==c.id)return;state.currentAccountNotes=notes;
  const ordered=[...state.currentAccountNotes].sort((a,b)=>Number(b.highlighted)-Number(a.highlighted)||Date.parse(b.created_at)-Date.parse(a.created_at));
  $('accountNotesHistory').innerHTML=ordered.map(n=>{const user=state.staff.find(s=>s.auth_user_id===n.recorded_by)?.employee_name||'Employee';return `<div class="col-history-entry ${n.highlighted?'col-highlight-note':''}"><strong>${n.highlighted?'★ ':''}${safe(n.subject||n.category)}</strong> <span class="col-badge">${safe(n.category)}</span><small>${safe(user)} · ${safe(relative(n.created_at))}</small><p>${safe(n.note)}</p></div>`;}).join('')||'<p class="col-secondary">No customer-wide notes yet.</p>';}
 async function loadCaseEvidence(c){const latest=state.imports.filter(i=>i.status==='complete');
