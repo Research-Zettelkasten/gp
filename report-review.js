@@ -52,9 +52,15 @@ window.GPReportReview = (() => {
     const detail=el('section',null,'rr-detail');detail.hidden=true;detail.tabIndex=-1;
     const refresh=button('Refresh',()=>load()); filters.append(refresh);
     root.classList.add('gp-report-review');
-    root.replaceChildren(title,dateLine,filters,progress,receipt,info,tableBox,nav,detail);
+    let visibleIds=[],entryButton=null;
+    const start=button('Review next finding',()=>{if(visibleIds.length)openItem(visibleIds[0],start);});start.hidden=true;
+    root.replaceChildren(title,dateLine,filters,progress,receipt,info,...(jobs?[tableBox,nav,detail]:[start,detail,tableBox,nav]));
     let page=0, sequence=0, detailSeq=0, batch=null, timer, selected=null;
-    function closeDetail() { ++detailSeq;selected=null;detail.hidden=true;detail.replaceChildren(); }
+    function closeDetail(restoreFocus=false) {
+      ++detailSeq;selected=null;detail.hidden=true;detail.replaceChildren();tableBox.hidden=nav.hidden=false;
+      start.hidden=jobs||!visibleIds.length||!['ar','conflicts'].includes(scopes[scope.value][0]);
+      if(restoreFocus && entryButton?.isConnected)entryButton.focus();
+    }
     function reset() { page=0;load(); }
     scope.addEventListener('change',()=>{
       const readonly=['history','applications'].includes(scope.value);
@@ -66,7 +72,7 @@ window.GPReportReview = (() => {
       if(error)throw error; return data;
     }
     async function load() {
-      clearTimeout(timer);const req=++sequence;closeDetail();previous.disabled=next.disabled=true;body.replaceChildren();progress.textContent='';info.textContent='Loading report evidence…';
+      clearTimeout(timer);const req=++sequence;visibleIds=[];closeDetail();previous.disabled=next.disabled=true;body.replaceChildren();progress.textContent='';info.textContent='Loading report evidence…';
       try {
         const b=await latest(); if(req!==sequence)return; batch=b;
         if(!batch){dateLine.textContent='';info.textContent='No published report batch is available.';return;}
@@ -88,10 +94,10 @@ window.GPReportReview = (() => {
           const pattern=term.replace(/[\\%_]/g,'\\$&');
           q=q.ilike('lookup_text','%'+pattern+'%');
         }
-        const start=page*pageSize;
+        const offset=page*pageSize;
         const tracked=['ar','jobs','conflicts'].includes(section);
         const [result,remaining,confirmed]=await Promise.all([
-          q.order('priority').order('id').range(start,start+pageSize-1),
+          q.order('priority').order('id').range(offset,offset+pageSize-1),
           tracked?scoped('id',true).eq('outcome','pending'):null,
           tracked?scoped('id',true).eq('outcome','verified'):null
         ]);
@@ -101,10 +107,11 @@ window.GPReportReview = (() => {
           confirmed.count+' confirmed findings awaiting a payment decision':
           'In this report view: '+remaining.count+' unreviewed · '+confirmed.count+' confirmed';
         if(count>0&&!data.length&&page>0){page=Math.floor((count-1)/pageSize);return load();}
-        info.textContent=count ? (start+1)+'–'+(start+data.length)+' of '+count.toLocaleString()+' records' : 'No matching records.';
+        info.textContent=count ? (offset+1)+'–'+(offset+data.length)+' of '+count.toLocaleString()+' records' : 'No matching records.';
+        visibleIds=data.map(r=>r.id);start.hidden=jobs||!tracked||!visibleIds.length;
         for(const r of data){
           const row=el('tr'), id=el('td'), who=el('td'), finding=el('td'), value=el('td');
-          id.append(button(r.doc||'View entry',()=>openItem(r.id)),el('small',r.origin));
+          const rowButton=button(r.doc||'View entry',()=>openItem(r.id,rowButton));id.append(rowButton,el('small',r.origin));
           who.append(document.createTextNode(r.customer||'Name unavailable'),el('small',r.doc_date||''));
           const namedBalance=nameOrder ? r.details?.['QBO balance on name-order match'] : null;
           finding.textContent=namedBalance!=null ? (Number(namedBalance)===0?'QBO zero on name-order match':'Check QBO balance on name-order match') : r.finding;
@@ -112,10 +119,12 @@ window.GPReportReview = (() => {
           if(namedBalance!=null)value.append(el('small','QBO candidate'));
           row.append(id,who,finding,value,el('td',outcomes[r.outcome]||r.outcome));body.append(row);
         }
-        previous.disabled=page===0;next.disabled=start+data.length>=count;
+        previous.disabled=page===0;next.disabled=offset+data.length>=count;return visibleIds;
       } catch(e){if(req===sequence)info.textContent=e.message||'Could not load report evidence. Use Refresh to try again.';}
     }
-    async function openItem(id) {
+    async function openItem(id,trigger) {
+      if(trigger)entryButton=trigger;
+      if(!jobs){tableBox.hidden=nav.hidden=start.hidden=true;}
       const req=++detailSeq;selected=id;detail.hidden=false;detail.replaceChildren(el('p','Loading record…'));detail.focus();
       try {
         const itemResult=await db.from('gp_report_queue').select('*').eq('id',id).single();
@@ -126,12 +135,20 @@ window.GPReportReview = (() => {
         const evidence=el('dl');field(evidence,'Document date',r.doc_date);field(evidence,'Original amount',r.original==null?null:amount(r.original));
         field(evidence,'Quest balance',r.balance==null?null:amount(r.balance));field(evidence,'QuickBooks balance',r.qbo_balance==null?null:amount(r.qbo_balance));
         for(const [k,v] of Object.entries(d)) if(k!=='candidates')field(evidence,k,v);
-        detail.replaceChildren(button('Close record',closeDetail),el('h4',[r.customer,r.doc].filter(Boolean).join(' · ')),el('p',r.finding),evidence);
+        detail.replaceChildren(button(jobs?'Close record':'Back to list',()=>closeDetail(true)),el('h4',[r.customer,r.doc].filter(Boolean).join(' · ')),el('p',r.finding));
+        const guided=!jobs&&['ar','conflicts'].includes(r.section);
+        const decisionSlot=el('div');detail.append(decisionSlot);
+        if(guided){
+          const named=d['QBO balance on name-order match'];
+          detail.append(el('p','Quest '+amount(r.balance)+' · QBO '+amount(named??r.qbo_balance)+(named!=null?' (name-order candidate)':'')));
+          const more=el('details');more.append(el('summary','View full report evidence'),evidence);detail.append(more);
+        }else detail.append(evidence);
         if(r.paid_case_id||workflow.caseFor){
           const caseId=r.paid_case_id||workflow.caseFor(r);
           if(caseId){
             const link=el('a','Open collection case and customer notes');
             link.href='collections.html?case='+encodeURIComponent(caseId);detail.append(link);
+            if(workflow.accountFor?.(caseId))detail.append(button('Review whole account',()=>workflow.openAccount(caseId)));
           }
         }
         if(r.section==='jobs'&&workflow.compareInvoices)detail.append(button('Compare uploaded invoices',()=>workflow.compareInvoices(r)));
@@ -176,13 +193,13 @@ window.GPReportReview = (() => {
           for(const c of candidates)list.append(el('li',c.source+' '+c.doc+' · '+c.date+' · source row '+c.row));detail.append(list);
         }
         if(!['ar','jobs','conflicts'].includes(r.section))return;
-        detail.append(el('h4','Review decision'));
-        detail.append(el('p',r.paid_case_id?'Payment confirmed. This collection case is archived.':r.section==='jobs'?
+        if(!guided)detail.append(el('h4','Review decision'));
+        if(!guided||r.paid_case_id)detail.append(el('p',r.paid_case_id?'Payment confirmed. This collection case is archived.':r.section==='jobs'?
           'Confirmed records the selected invoice match. The callback stays open until its job status is updated.':
           'Confirmed saves your finding and note. To remove a verified payment from the active collection queue, choose Confirm payment & close case.'));
         const form=el('form'), outcome=select([['','Choose a decision'],...Object.entries(outcomes).filter(([k])=>k!=='pending')]);
         if(r.payment_candidate&&!r.paid_case_id)outcome.add(new Option('Confirm payment & close case','paid'));
-        outcome.required=true;form.append(labeled('Decision',outcome));
+        outcome.required=true;if(!guided)form.append(labeled('Decision',outcome));
         const candidate=select([['','Choose a job'],...candidates.map(c=>[c.id,c.source+' '+c.doc+' · '+c.date])]);
         const candidateLabel=labeled('Confirmed match',candidate);candidateLabel.hidden=true;form.append(candidateLabel);
         if(r.section==='jobs'){
@@ -194,19 +211,64 @@ window.GPReportReview = (() => {
           note.minLength=outcome.value==='paid'?4:1;
           if(outcome.value==='paid'&&!note.value && logResult.data[0]?.outcome==='verified') note.value=logResult.data[0].note;
         });
-        form.append(labeled('Evidence or reason',note));const save=el('button','Save decision');save.type='submit';
-        const msg=el('p');msg.setAttribute('role','status');form.append(save,msg);detail.append(form);
+        const noteTitle=el('span','Evidence or reason'),noteLabel=el('label');noteLabel.append(noteTitle,note);
+        const save=el('button','Save decision');save.type='submit';
+        const saveNext=el('button','Save & review next');saveNext.type='submit';
+        const msg=el('p');msg.setAttribute('role','status');const actions=el('div',null,'rr-actions');actions.append(save);
+        const canAdvance=guided&&status.value==='pending'&&visibleIds.includes(id);
+        if(canAdvance)actions.append(saveNext);
+        form.append(noteLabel,actions,msg);
+        if(guided){
+          const heading=el('h4','What did you find?');heading.tabIndex=-1;
+          const choices=el('div',null,'rr-choices'),back=button('Back one step',()=>show(initial));
+          const itemPaid=r.payment_candidate&&!r.paid_case_id;
+          const initial='What did you find?';
+          const answers=[
+            ['The finding is correct','verified'],['The finding is incorrect','dismissed'],['Needs follow-up','follow_up']
+          ];
+          if(r.outcome!=='pending'&&r.outcome!=='reopened')answers.push(['Reopen this finding','reopened']);
+          const prompts={verified:'What confirms this finding?',dismissed:'What rules this finding out?',follow_up:'What needs checking next?',reopened:'Why are you reopening this finding?',paid:'Which payment did you verify?'};
+          function choose(value){
+            heading.textContent=prompts[value];choices.replaceChildren();back.hidden=false;form.hidden=false;
+            outcome.value=value;outcome.dispatchEvent(new Event('change'));
+            noteTitle.textContent=value==='paid'?'Payment evidence or reference':'Review note';
+            save.textContent=value==='paid'?'Confirm payment & close case':'Save decision';
+            saveNext.textContent=value==='paid'?'Confirm payment & review next':'Save & review next';
+            msg.textContent='';note.focus();
+          }
+          function show(question,focus=true){
+            const first=question===initial;
+            heading.textContent=question;choices.replaceChildren();form.hidden=true;outcome.value='';back.hidden=first;
+            const options=first?answers:[['Confirm finding only','verified'],['Confirm payment & close case','paid']];
+            for(const [label,value] of options)choices.append(button(label,()=>{
+              if(first&&value==='verified'&&itemPaid)show('What did you verify?');else choose(value);
+            }));
+            back.onclick=()=>show(outcome.value&&itemPaid&&['verified','paid'].includes(outcome.value)?'What did you verify?':initial);
+            if(focus)heading.focus();
+          }
+          decisionSlot.className='rr-guide';decisionSlot.append(heading,choices,back,form);show(initial,false);
+        }else detail.append(form);
         form.addEventListener('submit',async ev=>{
-          ev.preventDefault();if(save.disabled)return;save.disabled=true;
+          ev.preventDefault();if(save.disabled||!outcome.value)return;
+          const advance=canAdvance&&ev.submitter===saveNext;
+          if(!note.value.trim()){msg.textContent='Enter a short review note.';note.focus();return;}
+          save.disabled=saveNext.disabled=true;
+          const submitted=outcome.value;
           try{
-            const paid=outcome.value==='paid',params={p_item:id,p_revision:r.revision,p_note:note.value.trim()};
+            const paid=submitted==='paid',params={p_item:id,p_revision:r.revision,p_note:note.value.trim()};
             const res=paid?await db.rpc('gp_settle_report_payment',params):
-              await db.rpc('gp_record_report_decision',{...params,p_outcome:outcome.value,p_candidate:!candidateLabel.hidden?candidate.value:null});
+              await db.rpc('gp_record_report_decision',{...params,p_outcome:submitted,p_candidate:!candidateLabel.hidden?candidate.value:null});
             if(res.error)throw res.error;
             receipt.textContent=paid?'Payment confirmed and collection case archived.':'Review decision saved.';
-            if(selected===id)await load();
+            let remaining;
+            if(selected===id&&req===detailSeq)remaining=await load();
+            if(advance&&remaining&&selected==null){
+              const nextId=remaining.find(value=>value!==id);
+              if(nextId!=null)await openItem(nextId,start);
+              else receipt.textContent+=' No more unreviewed findings in these filters.';
+            }else if(remaining&&!jobs){(start.hidden?refresh:start).focus();}
             if(paid&&workflow.onSettlement)try{await workflow.onSettlement();}catch{receipt.textContent+=' Refresh Collections to reload the dashboard totals.';}
-          }catch(e){msg.textContent=e.message||'Could not save the decision.';save.disabled=false;}
+          }catch(e){msg.textContent=e.message||'Could not save the decision.';save.disabled=saveNext.disabled=false;}
         });
         if(logResult.data.length){
           detail.append(el('h4','Decision history'));const list=el('ol');

@@ -94,3 +94,18 @@ html[data-gp-theme="dark"] .gp-collections :is(td,th){border-color:var(--col-bor
 @media(max-width:1100px){.col-import-grid{grid-template-columns:1fr}.col-filterbar label{min-width:160px}}
 @media(max-width:650px){.col-source-strip{grid-template-columns:1fr}.col-source-strip>div+div{border-left:0;border-top:1px solid var(--col-border)}.col-legacy-progress{align-items:stretch;flex-direction:column}.col-filterbar label,.col-filterbar label:first-child{min-width:0;flex:1 1 100%}.col-customer>summary{padding:13px}.col-customer-name{overflow-wrap:anywhere}.col-customer-totals{font-size:11px}.col-queue-tools .gp-col-button{flex:1}.col-tab-bar{gap:15px}.col-dialog-body{padding:12px}.col-source-strip>div{padding:10px 12px}}
 
+
+#caseGuide [hidden],#accountDialog [hidden],#accountWork [hidden]{display:none!important}
+.col-guide-options,#accountMatches,#accountInvoices>div{display:flex;flex-wrap:wrap;gap:.55rem}
+.col-guide-options button,#accountDialog select,#accountDialog textarea,#accountWork input{font:inherit;color:inherit;border:1px solid #8896a680;border-radius:.5rem;background:var(--gp-surface,Canvas);padding:.6rem .75rem}
+.col-guide-options button{cursor:pointer;text-align:left;font-weight:650;min-height:44px}
+#guideTitle:focus{outline:none}#guideBack{min-height:36px}#caseGuide #caseActionForm,#caseGuide #manualClearForm{margin:.5rem 0;padding:0;border:0;background:transparent}
+#caseGuide details>summary,#accountDialog summary{cursor:pointer;font-weight:650;padding:.6rem 0}
+#caseGuide .col-form-grid,#caseGuide #resolvedFlags{margin-top:.6rem}
+#accountDialog{width:min(38rem,calc(100vw - 2rem));max-height:85dvh;overflow:auto;border-radius:14px;border:1px solid #8595a670;background:var(--gp-surface,Canvas);color:var(--gp-text,CanvasText);padding:1.3rem;margin:auto}
+#accountDialog::backdrop{background:#061729b8}#accountDialog h3{font-size:1.25rem;font-weight:750}#accountDialog h4,#accountWork h3{font-weight:750}
+#accountDialog label,#accountPicker label{display:grid;gap:.35rem;font-weight:650;margin:.65rem 0}#accountDialog textarea{resize:vertical;width:100%}
+#accountWorkList>p,#accountStatus{font-size:.9rem;margin:.4rem 0 .8rem}#accountWorkList{max-height:19rem;overflow:auto}
+.col-account-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:.7rem;padding:.5rem 0;border-top:1px solid #8896a640}
+.col-account-row span{white-space:pre-line;overflow-wrap:anywhere;max-height:4.5em;overflow:auto}
+#accountMsg{margin:.6rem 0}#accountInvoices,#accountWorkHistory{margin:.6rem 0}#accountWorkHistory p{white-space:pre-line;overflow-wrap:anywhere}
