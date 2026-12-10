@@ -15,37 +15,14 @@
   
 
   <!-- Tailwind CSS, PapaParse, Lucide Icons, Supabase & Fonts -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="quotes-utilities.css?v=20261210ops">
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <script defer src="https://unpkg.com/lucide@latest"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', 'system-ui', 'sans-serif'],
-            mono: ['JetBrains Mono', 'monospace'],
-          },
-          colors: {
-            glasspro: {
-              obsidian: '#06101E',
-              navy: '#0B1F3A',
-              slate: '#1e293b',
-              red: '#dc2626',
-              darkred: '#991b1b',
-              accent: '#ef4444',
-              light: '#f4f7fb'
-            }
-          }
-        }
-      }
-    }
-  </script>
 
   <style>
     #quotePager[hidden] { display:none; }

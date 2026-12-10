@@ -189,7 +189,7 @@ const fixture = require('./fixtures/clock-browser-mock.cjs') + String.raw`
 
     await page.evaluate(async()=>{
       const template=window.__fixture.outstanding_quotes[0];
-      for(let i=1;i<=55;i++)window.__fixture.outstanding_quotes.push({...template,quote_number:900+i,customer_name:'Page fixture '+i,status:'open',call_data:{}});
+      for(let i=1;i<=55;i++)window.__fixture.outstanding_quotes.push({...template,quote_number:900+i,customer_name:'Page fixture '+i+(i===55?' Unique Target':''),status:'open',call_data:{}});
       await refreshQuoteRecords();
     });
     await page.locator('#callbackResetFilters').click();
@@ -198,7 +198,7 @@ const fixture = require('./fixtures/clock-browser-mock.cjs') + String.raw`
     await page.locator('#quoteNext').click();
     assert.equal(await rows.count(),5);
     assert.equal(await page.locator('#quotePageRange').textContent(),'51–55 of 55');
-    await page.locator('#boardSearchInput').fill('Page fixture 55');
+    await page.locator('#boardSearchInput').fill('Unique Target');
     assert.equal(await rows.count(),1);
     assert.match(await rows.textContent(),/Page fixture 55/);
     assert.equal(await page.locator('#quotePager').isVisible(),false);
