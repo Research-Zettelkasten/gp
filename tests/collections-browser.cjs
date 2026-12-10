@@ -46,13 +46,13 @@ const mock=`(()=>{
    window.__tables.collection_cases[0].status='reconciled';
    return {data:'case1',error:null};
   }
-  if(name==='gp_collection_review_account'){
+  if(name==='gp_collection_review_account'||name==='gp_collection_plan_account'){
    const c=window.__tables.collection_cases.find(x=>x.id===args.p_case_id),key='name:'+c.customer_name.toUpperCase();
    const rows=window.__tables.gp_collection_account_review_state??=[];
    const prior=rows.find(row=>row.account_key===key),id=(prior?.note_id||0)+1;
    const note={id,category:args.p_action==='note'?'general':'followup',subject:'Internal account note',customer_name:c.customer_name,normalized_customer:c.normalized_customer,note:args.p_note,created_at:'2026-11-18T12:00:00Z',recorded_by:uid};
    window.__tables.collection_account_notes.push(note);
-   const updated={account_key:key,case_id:c.id,customer_name:c.customer_name,note_id:id,note:args.p_note,created_at:note.created_at,in_review:args.p_action==='queue'||(args.p_action==='note'&&prior?.in_review)};
+   const updated={owner_id:args.p_set_plan?args.p_owner:prior?.owner_id,follow_up_on:args.p_set_plan?args.p_follow_up:prior?.follow_up_on,account_key:key,case_id:c.id,customer_name:c.customer_name,note_id:id,note:args.p_note,created_at:note.created_at,in_review:args.p_action==='queue'||(['note','plan'].includes(args.p_action)&&prior?.in_review)};
    if(prior)Object.assign(prior,updated);else rows.push(updated);return{data:id,error:null};
   }
   if(name==='gp_clear_collection_from_queue'){const c=window.__tables.collection_cases.find(c=>c.id===args.p_case_id);c.status='reconciled';c.manual_clear_reason=args.p_reason;return{data:null,error:null};}
@@ -106,6 +106,9 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await page.locator('#accountWorkNote').fill('Follow-up with accounting.');await page.locator('#saveAccountWork').click();await page.locator('#accountWorkList').getByText('Follow-up with accounting.').waitFor();
  await page.locator('#accountWorkList button').first().click();await page.locator('#accountWorkHistory').getByText('Review the full account together.').waitFor();
  assert.ok(await page.locator('#accountDialog').evaluate(x=>x.getBoundingClientRect().right<=window.innerWidth&&x.scrollWidth<=x.clientWidth+1));
+ await page.locator('#accountIntent').selectOption('plan');await page.locator('#accountOwner').selectOption('11111111-1111-4111-8111-111111111111');await page.locator('#accountFollowUp').fill('2026-12-18');
+ await page.locator('#saveAccountWork').click();await page.locator('#accountWorkList').getByText(/Fixture Admin.*Dec 18/).waitFor();
+ await page.locator('#accountWorkList button').first().click();
  await page.locator('#accountIntent').selectOption('complete');await page.locator('#accountWorkNote').fill('Account review complete.');await page.locator('#saveAccountWork').click();await page.locator('#accountWorkList').getByText('No accounts currently in review.').waitFor();
  await page.setViewportSize({width:1440,height:1050});
  await page.getByRole('link',{name:'Collection Queue',exact:true}).click();
@@ -119,6 +122,9 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await page.locator('.col-customer summary').click();await page.getByRole('button',{name:'Review invoice',exact:true}).click();
  await page.locator('#caseSourceEvidence .col-source-field').filter({hasText:/ar paid\s*Paid/i}).first().waitFor({state:'attached'});
  assert.equal(await page.locator('#exportCaseEvidence').isEnabled(),true,'full raw evidence is available on demand');
+ await page.goto(base+'/collections.html');await page.locator('#syncStatus').filter({hasText:'tracked invoices'}).waitFor();
+ await page.locator('#resumeReview').click();await page.locator('#caseOverlay').waitFor({state:'visible'});
+ assert.equal(await page.locator('#queueEvidence').inputValue(),'verified');
  await page.getByRole('button',{name:'Customer response',exact:true}).click();
  await page.locator('#actionType').selectOption('payment_claim');assert.equal(await page.locator('#paymentReference').isVisible(),true);
  assert.equal(await page.locator('#manualClearForm').isVisible(),false);

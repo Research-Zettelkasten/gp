@@ -97,7 +97,7 @@ html[data-gp-theme="dark"] .gp-collections :is(td,th){border-color:var(--col-bor
 
 #caseGuide [hidden],#accountDialog [hidden],#accountWork [hidden]{display:none!important}
 .col-guide-options,#accountMatches,#accountInvoices>div{display:flex;flex-wrap:wrap;gap:.55rem}
-.col-guide-options button,#accountDialog select,#accountDialog textarea,#accountWork input{font:inherit;color:inherit;border:1px solid #8896a680;border-radius:.5rem;background:var(--gp-surface,Canvas);padding:.6rem .75rem}
+.col-guide-options button,#accountDialog select,#accountDialog textarea,#accountDialog input,#accountWork input{font:inherit;color:inherit;border:1px solid #8896a680;border-radius:.5rem;background:var(--gp-surface,Canvas);padding:.6rem .75rem}
 .col-guide-options button{cursor:pointer;text-align:left;font-weight:650;min-height:44px}
 #guideTitle:focus{outline:none}#guideBack{min-height:36px}#caseGuide #caseActionForm,#caseGuide #manualClearForm{margin:.5rem 0;padding:0;border:0;background:transparent}
 #caseGuide details>summary,#accountDialog summary{cursor:pointer;font-weight:650;padding:.6rem 0}

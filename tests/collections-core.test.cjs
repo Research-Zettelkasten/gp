@@ -130,3 +130,19 @@ test('manual queue clearances retain accounting conflicts for review without reo
   assert.equal(I.filterCase(invoice,result,{status:'reconciled'}),true);
  }
 });
+
+test('upload comparison keeps signed cents, coverage and receipt evidence distinct',()=>{
+ const D=require('../collections-changes');
+ const a={source:'qbo',report_kind:'legacy',report_scope:'unknown'},b={source:'qbo',report_kind:'open_invoices',report_scope:'full'};
+ const row=(n,bal,more={})=>({transaction_type:'invoice',case_key:'K'+n,customer_name:'Test',invoice_number:n,transaction_date:'2026-10-01',open_balance:bal,...more});
+ const old=[row('1',7),row('2',5),row('3',2),row('4',0),row('6',20)],current=[row('1',4.02),row('2',9),row('4',4),row('5',20),row('6',10,{transaction_date:'2026-11-01'})].map(r=>({...r,balance_present:true}));
+ const changes=D.compare(a,b,old,current);
+ assert.deepEqual(changes.map(r=>r.kind),['down','up','missing','unknown','identity','added']);
+ assert.equal(changes[0].difference,-298);assert.equal(changes[2].current,null);
+ assert.equal(D.compare(a,{...b,report_scope:'partial'},[old[0]],[])[0].kind,'absent');
+ const payment={kind:'invoice',invoice:'1',customer:'Test',invoiceDay:'2026-10-01',day:'2026-12-05',amount:2.98};
+ const receipt={kind:'payment',invoice:'1',customer:'Test',day:'2026-12-05',applied:2.98,amount:2.98};
+ const list=D.attachPayments(changes,[payment],[receipt],'2026-12-02','2026-12-10');
+ assert.equal(list[0].payments[0].receipt,'Matching invoice application in QBO');
+ assert.equal(list[0].current,402);
+});
