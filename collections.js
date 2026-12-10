@@ -70,7 +70,18 @@ async function readQueueEvidence(imports){
  const full=I.agingReports(imports).find(i=>i.source==='qbo'&&i.report_scope==='full');
  if(full&&!ids.includes(full.id))ids.push(full.id);
  if(!ids.length)return [];
- return fetchAll(supabaseClient.from('gp_collection_queue_evidence').select('*').in('import_id',ids).order('id'),1000,180000);
+ const rows=[];
+ let after=null;
+ do{
+  const {data,error}=await supabaseClient.rpc('gp_collection_queue_evidence_page',{p_import_ids:ids,p_after:after});
+  if(error)throw error;
+  if(!Array.isArray(data?.rows))throw Error('Could not verify the collection evidence. Refresh to retry.');
+  rows.push(...data.rows);
+  if(rows.length>=180000)throw Error('This dataset exceeds the supported loading limit. No incomplete comparison was shown.');
+  if(data.next!=null&&(!/^\d+$/.test(data.next)||data.next===after))throw Error('Could not verify the next evidence page.');
+  after=data.next;
+ }while(after!=null);
+ return rows;
 }
 let refreshWork=null, refreshAgain=false, liveTimer=null, staffReady=null;
 function loadAll(){

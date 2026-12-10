@@ -33,6 +33,10 @@ const mock=`(()=>{
  }
  const channel={on(){return channel;},subscribe(){return channel;}};
  const client={from,channel:()=>channel,removeChannel:async()=>null,auth:{getUser:async()=>({data:{user:{id:uid,email:profile.auth_email}}}),getSession:async()=>({data:{session:{user:{id:uid},access_token:'fixture'}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signOut:async()=>({})},rpc:async(name,args)=>{window.__rpc.push({name,args});
+  if(name==='gp_collection_queue_evidence_page'){
+   const r=await from('gp_collection_queue_evidence').select('*').in('import_id',args.p_import_ids).range(0,3999);
+   return{data:{rows:r.data,next:null},error:r.error};
+  }
   if(name==='gp_import_job_evidence'){
    window.__tables.gp_job_catalog=args.p_rows.map((d,i)=>({...d,file_id:1,ordinal:i+1,kind:args.p_kind,family:'invoice',file_name:args.p_name,report_day:args.p_day}));
    return {data:{complete:true},error:null};
