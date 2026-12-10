@@ -101,7 +101,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await clear.getByLabel('Reason',{exact:true}).selectOption('voided');await clear.getByRole('button',{name:'Clear from queue'}).click();
  await page.locator('#caseOverlay').waitFor({state:'hidden'});assert.match(await page.locator('#queueCount').textContent(),/0 invoices/);
  await page.locator('#queueStatus').selectOption('reconciled');await page.locator('.col-customer summary').click();
- assert.match(await page.locator('#queueList').textContent(),/Cleared · voided/);
+ await page.locator('#queueList').getByText('Cleared · voided',{exact:true}).waitFor();
  await page.getByRole('link',{name:'Import Center',exact:true}).click();assert.equal(await page.locator('#uploadGlassquest').isDisabled(),true);
  const paymentCsv='Customer,Tran. #,Tran. Type,Tran. Date,Applied,Unapplied,Detail Amt.,Detail Ref. #,Detail Date,Detail Tran. Type\nExample Customer,42,P,11/18/2026,50,,50,100 REF,01/01/2026,I';
  await page.locator('#paymentUpload').setInputFiles({name:'payments.csv',mimeType:'text/csv',buffer:Buffer.from(paymentCsv)});
