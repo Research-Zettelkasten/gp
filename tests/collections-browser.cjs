@@ -27,8 +27,8 @@ const mock=`(()=>{
  function from(table){let filters=[],offset=0,end=499,insert=null,fields='*';
   const q={select(value){fields=value||'*';return q;},order(){return q;},limit(n){end=n-1;return q;},range(a,b){offset=a;end=b;return q;},eq(k,v){filters.push(r=>r[k]===v);return q;},neq(k,v){filters.push(r=>r[k]!==v);return q;},in(k,vs){filters.push(r=>vs.includes(r[k]));return q;},lt(k,v){filters.push(r=>r[k]<v);return q;},gte(){return q;},lte(k,v){filters.push(r=>r[k]<=v);return q;},gt(){return q;},insert(v){insert=v;return q;},upsert(v){insert=v;return q;},update(){return q;},
    maybeSingle(){return Promise.resolve(result(true));},single(){return q.maybeSingle();},then(ok,no){return Promise.resolve(result(false)).then(ok,no);}};
-  function result(single){if(table==='outstanding_quotes'&&window.__failQuotes)return{data:null,error:{message:'Synthetic connection failure'}};if(insert){if(table==='collection_payment_reports')insert=[{...insert,id:'payments',saved_at:'2026-11-18T12:00:00Z'}];window.__tables[table]??=[];window.__tables[table].push(...insert);insert=null;}const rows=(window.__tables[table]||[]).filter(r=>filters.every(f=>f(r))).slice(offset,end+1);const data=table==='collection_source_rows'&&fields.includes('balance_present:raw->balance_present')?
- rows.map(row=>Object.fromEntries(fields.split(',').map(k=>k.includes(':')?['balance_present',row.raw?.balance_present]:[k,row[k]]))):rows;
+  function result(single){if(table==='outstanding_quotes'&&window.__failQuotes)return{data:null,error:{message:'Synthetic connection failure'}};if(insert){if(table==='collection_payment_reports')insert=[{...insert,id:insert.source==='qbo'?'qbo-receipts':'payments',saved_at:'2026-11-18T12:00:00Z'}];window.__tables[table]??=[];window.__tables[table].push(...insert);insert=null;}const rows=(window.__tables[table]||[]).filter(r=>filters.every(f=>f(r))).slice(offset,end+1);const data=table==='collection_source_rows'&&fields.includes('balance_present:raw->balance_present')?
+ rows.map(row=>Object.fromEntries(fields.split(',').map(k=>k.includes(':')?[k.split(':')[0],row.raw?.[k.split(':')[0]]]:[k,row[k]]))):rows;
  return{data:single?(data[0]||null):data,count:data.length,error:null};}return q;
  }
  const channel={on(){return channel;},subscribe(){return channel;}};
@@ -101,6 +101,13 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await page.getByRole('button',{name:'Save payment report'}).click();
  await page.locator('#paymentResults').getByText('QBO shows zero',{exact:true}).waitFor();
  assert.equal(await page.locator('#paymentExport').isEnabled(),true);
+ const receipts='Invoices and Received Payments\nCustomer full name,Date,Transaction type,Amount,Applied to invoice,Amount applied\nExample Customer,11/18/2026,Payment,50,100,50';
+ await page.locator('#qboReceiptUpload').setInputFiles({name:'qbo-receipts.csv',mimeType:'text/csv',buffer:Buffer.from(receipts)});
+ await page.locator('#paymentPreviewStatus').filter({hasText:'1 QBO payment rows'}).waitFor();
+ await page.getByRole('button',{name:'Save payment report'}).click();
+ await page.locator('#paymentResults').getByText('Matching invoice application in QBO',{exact:true}).waitFor();
+ await page.locator('#receiptFilter').selectOption('Matching invoice application in QBO');
+
  await page.evaluate(()=>{
   const base=window.__tables.collection_imports.find(r=>r.id==='open');
   base.row_count=0;window.__tables.collection_imports.push({...base,id:'prior',row_count:1,report_as_of:'2026-11-01'});

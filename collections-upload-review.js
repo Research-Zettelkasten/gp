@@ -1,7 +1,7 @@
 /* Import Center views. Financial evidence is read on demand from completed snapshots. */
 const UploadReview=(()=>{
  'use strict';
- let selectedAging='',selectedPayment='',agingRequest=0,paymentRequest=0,pending=null,saving=false,findings=[];
+ let selectedAging='',selectedPayment='',selectedReceipt='',agingRequest=0,paymentRequest=0,pending=null,saving=false,findings=[];
  const cache=new Map(), P=window.GPCollectionPayments;
  function options(el,items,selected){
   el.replaceChildren(...items.map(([value,label])=>new Option(label,value)));el.value=selected;
@@ -44,64 +44,81 @@ const UploadReview=(()=>{
    }
   }catch(e){if(token===agingRequest)status.textContent='Comparison unavailable. '+(e.message||'Refresh to retry.');}
  }
+ function filteredFindings(){
+  const flag=$('paymentFilter').value,receipt=$('receiptFilter').value;
+  return findings.filter(r=>(!flag||flag===r.flag)&&(!receipt||receipt===r.receipt));
+ }
  function showFindings(){
-  const filter=$('paymentFilter').value,rows=findings.filter(r=>!filter||filter===r.flag);
-  $('paymentResults').innerHTML=table(['Mainstreet customer','Invoice / payment','Payment date','Mainstreet detail','QBO balance','Review'],rows.slice(0,200).map(r=>[safe(r.customer),safe((r.invoice||'Unassigned')+' / '+r.txn),safe(formatDate(r.day)),safe(dollars(r.amount)),safe(dollars(r.balance))+(r.asOf?'<small class="col-cell-detail">'+safe(formatDate(r.asOf))+'</small>':''),'<strong>'+safe(P.flags[r.flag])+'</strong><small class="col-cell-detail">'+safe(r.note)+'</small>']))+(rows.length>200?'<p>Showing the first 200 details. Export the filtered list for all rows.</p>':'');
+  const rows=filteredFindings();
+  $('paymentResults').innerHTML=table(['Mainstreet customer','Invoice / payment','Payment date','Method / reference','Mainstreet applied or unapplied','QBO original','QBO open','QBO receipt evidence','Review'],rows.slice(0,200).map(r=>[safe(r.customer),safe((r.invoice||'Unassigned')+' / '+r.txn),safe(formatDate(r.day)),safe([r.method,r.reference].filter(Boolean).join(' · ')||'—'),safe(dollars(r.amount)),safe(dollars(r.original)),safe(dollars(r.balance))+(r.asOf?'<small class="col-cell-detail">'+safe(formatDate(r.asOf))+'</small>':''),safe(r.receipt||'—'),'<strong>'+safe(P.flags[r.flag])+'</strong><small class="col-cell-detail">'+safe(r.note)+'</small>']))+(rows.length>200?'<p>Showing the first 200 details. Export the filtered list for all rows.</p>':'');
  }
  async function showPayments(){
   const token=++paymentRequest,status=$('paymentStatus');
-  $('paymentUploadLabel').hidden=!state.profile?.perm_admin;
+  $('paymentUploadLabel').hidden=!state.profile?.perm_admin;$('qboReceiptLabel').hidden=!state.profile?.perm_admin;
   $('paymentControls').hidden=true;$('paymentResults').replaceChildren();findings=[];
   status.textContent='Loading saved payment reports…';
   try{
-   const reports=await fetchAll(supabaseClient.from('collection_payment_reports').select('id,file_name,saved_at').order('saved_at',{ascending:false}).order('id'),200,10000);
+   const reports=await fetchAll(supabaseClient.from('collection_payment_reports').select('id,file_name,saved_at,source').order('saved_at',{ascending:false}).order('id'),200,10000);
    if(token!==paymentRequest)return;
-   const report=reports.find(r=>r.id===selectedPayment)||reports[0];selectedPayment=report?.id||'';
-   options($('paymentReport'),reports.map(r=>[r.id,r.file_name+' · '+relative(r.saved_at)]),selectedPayment);
+   const ms=reports.filter(r=>r.source!=='qbo'),qbo=reports.filter(r=>r.source==='qbo');
+   const receipt=qbo.find(r=>r.id===selectedReceipt)||qbo[0];selectedReceipt=receipt?.id||'';
+   options($('qboReceiptReport'),qbo.length?qbo.map(r=>[r.id,r.file_name+' · '+relative(r.saved_at)]):[['','No QBO receipt report saved']],selectedReceipt);
+   const report=ms.find(r=>r.id===selectedPayment)||ms[0];selectedPayment=report?.id||'';
+   options($('paymentReport'),ms.map(r=>[r.id,r.file_name+' · '+relative(r.saved_at)]),selectedPayment);
    if(!report){status.textContent='Choose an AR Payments report to compare its invoice allocations with QBO.';return;}
    const {data,error}=await supabaseClient.from('collection_payment_reports').select('details').eq('id',report.id).single();
    if(token!==paymentRequest)return;if(error)throw error;
    const sources=I.selectedImports(state.imports).filter(i=>i.source==='qbo'&&['open_invoices','invoice_verification'].includes(i.report_kind));
-   findings=P.compare(data.details,sources,state.reviewEvidence||[]);
+   const compared=P.compare(data.details,sources,state.reviewEvidence||[]);
+   if(receipt){
+    const stored=await supabaseClient.from('collection_payment_reports').select('details').eq('id',receipt.id).single();
+    if(token!==paymentRequest)return;if(stored.error)throw stored.error;
+    findings=P.compareReceipts(compared,stored.data.details);
+   }else findings=compared;
    const keys=Object.keys(P.flags), filter=$('paymentFilter').value;
    const groups=keys.map(k=>[k,findings.filter(r=>r.flag===k)]).filter(([,rs])=>rs.length);
    findings.sort((a,b)=>keys.indexOf(a.flag)-keys.indexOf(b.flag)||(b.amount||0)-(a.amount||0));
    options($('paymentFilter'),[['','All findings · '+findings.length],...groups.map(([k,rs])=>[k,P.flags[k]+' · '+rs.length])],groups.some(([k])=>k===filter)?filter:'');
    status.textContent=sources.length?'Compared with '+sources.map(i=>(i.report_kind==='open_invoices'?'QBO aging':'QBO Invoice List')+' as of '+formatDate(i.report_as_of)).join(' and ')+'.':'Upload a QBO aging report or Invoice List to check these payments.';
+   const receiptFilter=$('receiptFilter'),selected=receiptFilter.value,labels=[...new Set(findings.map(r=>r.receipt).filter(Boolean))];
+   options(receiptFilter,[['','All receipt evidence'],...labels.map(k=>[k,k])],labels.includes(selected)?selected:'');
+   receiptFilter.disabled=!receipt;
    $('paymentControls').hidden=false;showFindings();
   }catch(e){if(token===paymentRequest)status.textContent='Payment comparison unavailable. '+(e.message||'Refresh to retry.');}
  }
- async function choosePayment(file){
+ async function choosePayment(file,source='mainstreet',decoded=null){
   if(!file||saving)return;
   pending=null;$('paymentPreview').hidden=true;
   try{
-   const read=await GPCollectionFiles.readFile(file);
-   const rows=P.parse(read.rows);
+   const read=decoded||await GPCollectionFiles.readFile(file);
+   const rows=source==='qbo'?P.parseQbo(read.rows):P.parse(read.rows);
    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',read.bytes)),b=>b.toString(16).padStart(2,'0')).join('');
-   pending={file_name:file.name.slice(0,200),file_sha256:hash,details:rows};
-   $('paymentPreviewStatus').textContent=file.name+' · '+rows.length+' payment details · '+rows.filter(r=>r.kind==='invoice').length+' allocated to invoices.';
+   pending={source,file_name:file.name.slice(0,200),file_sha256:hash,details:rows};
+   $('paymentPreviewStatus').textContent=source==='qbo'?file.name+' · '+rows.length+' QBO payment rows for comparison.':file.name+' · '+rows.length+' payment details · '+rows.filter(r=>r.kind==='invoice').length+' allocated to invoices.';
    $('paymentPreview').hidden=false;message('');
   }catch(e){message(e.message||'Could not read payment report.',true);}
-  finally{$('paymentUpload').value='';}
+  finally{$('paymentUpload').value='';$('qboReceiptUpload').value='';}
  }
  async function savePayment(){
   if(!pending||saving)return;
-  saving=true;for(const id of ['paymentSave','paymentCancel','paymentUpload'])$(id).disabled=true;
+  saving=true;for(const id of ['paymentSave','paymentCancel','paymentUpload','qboReceiptUpload'])$(id).disabled=true;
   try{
    const {data,error}=await supabaseClient.from('collection_payment_reports').insert(pending).select('id').single();
    if(error)throw error;
-   selectedPayment=data.id;pending=null;$('paymentPreview').hidden=true;message('Payment report saved.');await showPayments();
+   if(pending.source==='qbo')selectedReceipt=data.id;else selectedPayment=data.id;pending=null;$('paymentPreview').hidden=true;message('Payment report saved.');await showPayments();
   }catch(e){message(e.code==='23505'?'This exact payment report is already saved. Select it from Saved payment report.':e.message||'Payment report could not be saved.',true);}
-  finally{saving=false;for(const id of ['paymentSave','paymentCancel','paymentUpload'])$(id).disabled=false;}
+  finally{saving=false;for(const id of ['paymentSave','paymentCancel','paymentUpload','qboReceiptUpload'])$(id).disabled=false;}
  }
  function bind(){
   $('comparisonReport').onchange=e=>{selectedAging=e.target.value;showAging();};
+  $('qboReceiptReport').onchange=e=>{selectedReceipt=e.target.value;showPayments();};
+  $('qboReceiptUpload').onchange=e=>choosePayment(e.target.files[0],'qbo');
   $('paymentReport').onchange=e=>{selectedPayment=e.target.value;showPayments();};
   $('paymentUpload').onchange=e=>choosePayment(e.target.files[0]);$('paymentSave').onclick=savePayment;
   $('paymentCancel').onclick=()=>{pending=null;$('paymentPreview').hidden=true;};
-  $('paymentFilter').onchange=showFindings;
-  $('paymentExport').onclick=()=>downloadCollectionCsv('GLASSPRO-Payment-Review-'+localDay()+'.csv',['Finding','Customer','Invoice','Payment date','Mainstreet transaction','Master','Mainstreet detail','QBO balance','QBO as of','Review'],findings.filter(r=>!$('paymentFilter').value||r.flag===$('paymentFilter').value).map(r=>[P.flags[r.flag],r.customer,r.invoice,r.day,r.txn,r.master,r.amount,r.balance,r.asOf,r.note]));
+  $('paymentFilter').onchange=showFindings;$('receiptFilter').onchange=showFindings;
+  $('paymentExport').onclick=()=>downloadCollectionCsv('GLASSPRO-Payment-Review-'+localDay()+'.csv',['Finding','Customer','Invoice','Payment date','Mainstreet transaction','Master','Method','Payment reference','Mainstreet detail','Original QBO invoice','QBO balance','QBO as of','QBO receipt evidence','Review'],filteredFindings().map(r=>[P.flags[r.flag],r.customer,r.invoice,r.day,r.txn,r.master,r.method,r.reference,r.amount,r.original,r.balance,r.asOf,r.receipt,r.note]));
  }
  function mount(id){$(id).append($('paymentPanel'));showPayments();}
- return {bind,refresh(){showAging();mount('importPayments');},reconcile(){mount('reconcilePayments');},selectAging(id){selectedAging=id;}};
+ return {bind,choosePayment,refresh(){showAging();mount('importPayments');},reconcile(){mount('reconcilePayments');},selectAging(id){selectedAging=id;}};
 })();

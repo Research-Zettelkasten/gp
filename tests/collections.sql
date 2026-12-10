@@ -82,3 +82,7 @@ select pg_temp.expect_error($q$insert into public.collection_payment_reports(fil
 select set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
 select pg_temp.check_that((select count(*)=0 from public.collection_payment_reports),'other employees cannot read payment evidence');
 reset role;
+\ir ../supabase/migrations/20261210141106_collections_overdue_days.sql
+\ir ../supabase/migrations/20261210141539_collections_receipt_evidence.sql
+select pg_temp.check_that((select bool_and(days_past_due=greatest(0,i.report_as_of-r.due_date)) from public.collection_source_rows r join public.collection_imports i on i.id=r.import_id where r.source='qbo' and r.transaction_type='invoice' and r.due_date is not null and r.open_balance>0) is not false,'historical days corrected');
+select pg_temp.check_that((select bool_and(source='mainstreet') from public.collection_payment_reports),'existing Mainstreet payments keep their source');

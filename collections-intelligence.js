@@ -20,6 +20,11 @@ const rank=i=>i?[i?.report_as_of||String(i?.completed_at||i?.created_at||'').sli
 const newest=imports=>[...imports].filter(i=>i.status==='complete').sort((a,b)=>rank(b).localeCompare(rank(a)));
 const kind=i=>i.report_kind||'legacy';
 function selectedImports(imports){const selected=new Map();for(const i of newest(imports)){const key=i.source+'|'+kind(i);if(!selected.has(key))selected.set(key,i);}return [...selected.values()];}
+function overdueDays(asOf,due,balance,reported){
+ if(balance!=null&&Number(balance)<=0)return 0;
+ if(asOf&&due)return Math.max(0,Math.round((Date.parse(asOf)-Date.parse(due))/86400000));
+ return reported!=null&&/^\d+$/.test(String(reported).trim())?Number(reported):null;
+}
 function parseReport(source,input){
  const rows=typeof input==='string'?C.csv(input):input;
  if(!Array.isArray(rows)||!rows.length)throw Error('The report is empty.');
@@ -39,7 +44,8 @@ function parseReport(source,input){
  const bareQuest=source==='glassquest'&&hi<0&&rows.every(r=>r.length===8&&date(r[1])&&/^\s*(Invoice|Payment|Credit Invoice|Deposit|App Cr #.+)\s*$/i.test(String(r[2])));
  if(hi<0&&!bareQuest)throw Error('Report headings were not recognized. Use the Mainstreet AR Aging, QBO Collections / Invoice List, or GlassQuest receivables export.');
  const h=hi>=0?rows[hi].map(header):[],col=names=>find(h,names),pick=(r,names)=>{const ix=col(names);return ix<0?'':r[ix]??'';};
- if(source==='qbo'&&/invoice list|invoices and received payments/i.test(preamble.slice(0,5).join(' ')))result.report_kind='invoice_verification';
+ if(source==='qbo'&&preamble.some(v=>/invoices? and received payments/i.test(v)))throw Error('Use the QBO payment evidence upload for Invoices and Received Payments.');
+ if(source==='qbo'&&/invoice list/i.test(preamble.slice(0,5).join(' ')))result.report_kind='invoice_verification';
  if(bareQuest)result.warnings.push('GlassQuest has no headings or customer names. Invoice = A, date = B, type = C, original amount = D, remaining balance = E+F+G+H. Customer matching is required.');
  let group='';
  for(let ix=bareQuest?0:hi+1;ix<rows.length;ix++){
@@ -71,7 +77,7 @@ function parseReport(source,input){
    row.phone=String(pick(r,['phone'])||'')||null;row.contact=String(pick(r,['contact'])||'')||null;
    row.aging_bucket=['Over 120','Over 90','Over 60','Over 30','Current'].find(k=>(amount(pick(r,[header(k)]))||0)>0)||null;
   }
-  row.days_past_due=source==='qbo'?(parseInt(pick(r,['past due','days past due']),10)||0):null;
+  row.days_past_due=source==='qbo'&&type==='invoice'?overdueDays(result.report_as_of,due,row.open_balance,pick(r,['past due','days past due'])):null;
   result.rows.push(row);
  }
  finish(result);
@@ -144,7 +150,26 @@ function missingInvoices(prior,current,cases,imports,baseline){
  }
  return missing.sort((a,b)=>b.cents-a.cents||String(a.invoice).localeCompare(String(b.invoice)));
 }
-function evidenceIndex(imports,rows){const byImport=new Map(imports.map(i=>[i.id,i])),byCase=new Map(),byCustomerInvoice=new Map();for(const r of rows){if(r.transaction_type!=='invoice'||!r.case_key)continue;const i=byImport.get(r.import_id);if(!i||i.status!=='complete')continue;const value={...r,import:i},list=byCase.get(r.case_key)||[];list.push(value);byCase.set(r.case_key,list);if(r.customer_id&&r.invoice_number&&r.transaction_date){const key=[r.customer_id,C.num(r.invoice_number),r.transaction_date].join('|'),matches=byCustomerInvoice.get(key)||[];matches.push(value);byCustomerInvoice.set(key,matches);}}for(const map of [byCase,byCustomerInvoice])for(const list of map.values())list.sort((a,b)=>rank(b.import).localeCompare(rank(a.import)));return{byCase,byCustomerInvoice,byImport,imports:newest(imports)};}
+// Use QBO's full customer label so similarly named companies and subcustomers stay separate.
+const accountKey=name=>String(name||'').trim().toUpperCase();
+function creditAccounts(rows,report){
+ const accounts=new Map();
+ for(const r of rows){
+  if(r.import_id!==report?.id)continue;
+  const key=accountKey(r.customer_name);if(!key)continue;
+  const a=accounts.get(key)||{customer:r.customer_name,net:0,credits:0,invoices:0,unknown:false,rows:[],report};
+  if(r.open_balance==null||(r.balance_present??r.raw?.balance_present)===false)a.unknown=true;
+  const cents=Math.round(Number(r.open_balance||0)*100);
+  a.net+=cents;if(cents<0)a.credits+=cents;
+  if(r.transaction_type==='invoice'&&cents>0)a.invoices+=cents;
+  a.rows.push(r);accounts.set(key,a);
+ }
+ return new Map([...accounts].filter(([,a])=>a.credits<0&&(a.net<=0||a.unknown)));
+}
+function evidenceIndex(imports,rows){const byImport=new Map(imports.map(i=>[i.id,i])),byCase=new Map(),byCustomerInvoice=new Map();for(const r of rows){if(r.transaction_type!=='invoice'||!r.case_key)continue;const i=byImport.get(r.import_id);if(!i||i.status!=='complete')continue;const value={...r,import:i},list=byCase.get(r.case_key)||[];list.push(value);byCase.set(r.case_key,list);if(r.customer_id&&r.invoice_number&&r.transaction_date){const key=[r.customer_id,C.num(r.invoice_number),r.transaction_date].join('|'),matches=byCustomerInvoice.get(key)||[];matches.push(value);byCustomerInvoice.set(key,matches);}}for(const map of [byCase,byCustomerInvoice])for(const list of map.values())list.sort((a,b)=>rank(b.import).localeCompare(rank(a.import)));const sorted=newest(imports),aging=sorted.find(i=>i.source==='qbo'&&kind(i)==='open_invoices'),full=sorted.find(i=>i.source==='qbo'&&kind(i)==='open_invoices'&&i.report_scope==='full');
+ const holds=creditAccounts(rows,aging);
+ if(full&&aging?.id!==full.id)for(const [key,account] of creditAccounts(rows,full))if(!holds.has(key))holds.set(key,account);
+ return{byCase,byCustomerInvoice,byImport,imports:sorted,full,holds};}
 function assess(c,index,today){
  const rows=index?.byCase.get(c.case_key)||[],known=source=>{
   const aliases=c.customer_id&&c.invoice_date?index?.byCustomerInvoice?.get([c.customer_id,C.num(c.invoice_number),c.invoice_date].join('|'))||[]:[];
@@ -155,7 +180,7 @@ function assess(c,index,today){
   return row&&(!fallback||rank(row.import)>=rank(i))?row:fallback;
  };
  const qbo=known('qbo'),ms=known('mainstreet'),gq=known('glassquest');
- const open=index?.imports.find(i=>i.source==='qbo'&&kind(i)==='open_invoices'&&i.report_scope==='full');
+ const open=index?.full;
  const coverageStart=[c.invoice_date,ms?.import?.report_as_of,gq?.import?.report_as_of].filter(Boolean).sort().at(-1)||'';
  const missing=!!(open&&open.report_as_of>=coverageStart&&(!qbo||rank(open)>rank(qbo.import))&&!rows.some(r=>r.import_id===open.id));
  const verified=!!(qbo&&!qbo.fallback&&kind(qbo.import)==='invoice_verification'&&(qbo.balance_present??qbo.raw?.balance_present)===true&&Number(qbo.open_balance)===0&&(!c.invoice_date||qbo.import.report_as_of>=c.invoice_date)&&(!gq?.import||qbo.import.report_as_of>=gq.import.report_as_of)&&(!ms||Number(ms.open_balance)<=0||rank(qbo.import)>=rank(ms.import)));
@@ -167,10 +192,30 @@ function assess(c,index,today){
  const balances=[ms,qbo,gq].filter(Boolean).map(r=>Number(r.open_balance)).filter(Number.isFinite);
  const invoiceDay=c.invoice_date&&date(c.invoice_date),age=invoiceDay&&today?Math.max(0,Math.floor((Date.parse(today)-Date.parse(invoiceDay))/86400000)):null;
  const latest=qbo?.import||ms?.import||gq?.import;const reportAge=latest?.report_as_of&&today?Math.floor((Date.parse(today)-Date.parse(latest.report_as_of))/86400000):null;
- return{category,label:labels[category],qbo,mainstreet:ms,glassquest:gq,missing,verified,reappeared,age,reportAge,amount:Math.max(0,...balances),sources:[ms&&'mainstreet',qbo&&'qbo',gq&&'glassquest'].filter(Boolean),lastReport:latest?.report_as_of||null};
+ const credit=index?.holds.get(accountKey(qbo?.customer_name||c.customer_name));
+ const ediStatus=ms?.edi_status??ms?.raw?.edi_status??c.edi_status;
+ const insurance=Number(ms?.open_balance)>0&&String(ediStatus||'').trim().toUpperCase()==='PAID';
+ const holds=[];
+ if(credit)holds.push('Review credits before contact');
+ if(insurance)holds.push('Verify insurance payment');
+ const explicit=qbo&&!qbo.fallback&&(qbo.balance_present??qbo.raw?.balance_present)===true;
+ const current=explicit&&qbo.import?.report_as_of&&(!open||rank(qbo.import)>=rank(open))&&(!c.invoice_date||!qbo.transaction_date||qbo.transaction_date===c.invoice_date);
+ const conflict=ms?.import?.report_as_of>=qbo?.import?.report_as_of&&Math.round(Number(ms?.open_balance)*100)!==Math.round(Number(qbo?.open_balance)*100);
+ if(conflict&&ms&&qbo)holds.push('Reconcile source balances');
+ if(c.status==='disputed')holds.push('Review dispute');
+ if(c.invoice_identity?.match_kind==='review')holds.push('Review invoice identity');
+ const eligible=current&&category==='open'&&['open','promise','contacted'].includes(c.status)&&!holds.length;
+ const callAmount=eligible?Number(qbo.open_balance):0;
+ const overdue=overdueDays(qbo?.import?.report_as_of,qbo?.due_date,qbo?.open_balance,qbo?.days_past_due??(qbo?.fallback?c.qbo_days_past_due:null));
+ return{callAmount,overdue,holds,credit,insurance,category,label:labels[category],qbo,mainstreet:ms,glassquest:gq,missing,verified,reappeared,age,reportAge,amount:Math.max(0,...balances),sources:[ms&&'mainstreet',qbo&&'qbo',gq&&'glassquest'].filter(Boolean),lastReport:latest?.report_as_of||null};
 }
 function filterCase(c,a,f,today,userId){
  if(c.legacy_linked_to)return false;
+ if(f.work==='eligible'&&!a.callAmount)return false;
+ if(f.work==='review'&&a.callAmount>0)return false;
+ if(f.work==='insurance'&&!a.insurance)return false;
+ if(f.work==='credit'&&!a.credit)return false;
+ if(f.overdue&&f.overdue!=='all'&&(a.overdue==null||a.overdue<Number(f.overdue)))return false;
  if(f.identity&&f.identity!=='all'&&c.invoice_identity?.match_kind!==f.identity)return false;
  if(f.status==='active'&&!((['open','contacted','promise','disputed'].includes(c.status)&&a.amount>0.005)||a.reappeared))return false;
  if(f.status&&f.status!=='active'&&f.status!=='all'&&c.status!==f.status)return false;
@@ -181,8 +226,9 @@ function filterCase(c,a,f,today,userId){
  if(f.followup==='none'&&c.next_follow_up)return false;
  if(f.assignee==='mine'&&c.assigned_to!==userId)return false;
  if(f.assignee==='none'&&c.assigned_to)return false;
- if(f.min!==''&&f.min!=null&&a.amount<Number(f.min))return false;
- if(f.max!==''&&f.max!=null&&a.amount>Number(f.max))return false;
+ const filterAmount=f.work==='eligible'?a.callAmount:a.amount;
+ if(f.min!==''&&f.min!=null&&filterAmount<Number(f.min))return false;
+ if(f.max!==''&&f.max!=null&&filterAmount>Number(f.max))return false;
  const needle=String(f.search||'').trim();
  if(needle){
   const proof=c.invoice_identity;
@@ -196,5 +242,5 @@ function filterCase(c,a,f,today,userId){
  }
  return true;
 }
-return{date,amount,parseReport,rank,newest,kind,selectedImports,agingReports,ledgerGroups,missingInvoices,evidenceIndex,assess,filterCase};
+return{date,amount,overdueDays,parseReport,rank,newest,kind,selectedImports,agingReports,ledgerGroups,missingInvoices,evidenceIndex,assess,filterCase};
 });

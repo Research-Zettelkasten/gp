@@ -68,3 +68,39 @@ test('payment details respect invoice allocations, unapplied amounts, dates, ide
  assert.equal(P.compare(p,[i,v],[{...evidence,import_id:'v',open_balance:0}])[0].flag,'zero');
  assert.equal(P.compare(p,[i],[{...evidence,balance_present:false}])[0].balance,null);
 });
+
+test('calculate overdue days on report date and preserve unknown dates',()=>{
+ assert.equal(I.overdueDays('2026-12-10','2026-09-10',200),91);
+ assert.equal(I.overdueDays('2026-12-10','2026-12-15',200),0);
+ assert.equal(I.overdueDays('2026-12-10','2026-09-10',0),0);
+ assert.equal(I.overdueDays(null,null,200,'13'),13);
+ assert.equal(I.overdueDays(null,null,200,''),null);
+});
+test('dated collection amount respects account credits, EDI, full snapshot omissions and newer conflicts',()=>{
+ const q=imp('q','2026-12-10'),m=imp('m','2026-12-01','open_invoices','unknown','mainstreet');
+ const inv={...row('q',75),customer_name:'ONE INC',invoice_number:'100',transaction_date:c.invoice_date};
+ const ms={...inv,source:'mainstreet',import_id:'m',open_balance:150};
+ const cr={...inv,transaction_type:'credit memo',case_key:null,open_balance:-80};
+ const check=(rows,reports=[q,m])=>I.assess(c,I.evidenceIndex(reports,rows),q.report_as_of);
+ assert.equal(check([inv,ms]).callAmount,75);
+ assert.equal(check([inv,ms,{...cr,customer_name:'ONE LLC'}]).callAmount,75);
+ const held=check([inv,ms,cr]);assert.equal(held.callAmount,0);assert.equal(held.credit.net,-500);assert.equal(held.credit.rows.length,2);
+ assert.equal(check([inv,{...ms,edi_status:'Paid'}]).insurance,true);
+ assert.equal(check([inv,{...ms,edi_status:'Paid'}]).callAmount,0);
+ assert.equal(check([inv,ms],[q,{...m,report_as_of:q.report_as_of}]).callAmount,0);
+ assert.equal(check([inv,ms],[q,m,imp('later','2026-12-11')]).callAmount,0);
+ assert.equal(check([ms]).callAmount,0);
+ assert.equal(check([{...inv,raw:{balance_present:false}}]).callAmount,0);
+});
+test('report evidence separates a reduced balance and a specifically linked QBO payment',()=>{
+ const P=require('../collections-payments');
+ const report=[['Invoices and Received Payments'],['Customer full name','Date','Transaction type','Num','Amount','Applied to invoice','Amount applied'],['Example Customer','12/09/2026','Payment','000001','100','100','50']];
+ const receipts=P.parseQbo(report);
+ const payment={customer:'Example Customer',kind:'invoice',invoice:'100',invoiceDay:c.invoice_date,amount:50,reference:'000001',method:'CHECK',day:'2026-12-09'};
+ const q=imp('q','2026-12-10'),invoice={...row('q',50),customer_name:payment.customer,invoice_number:'100',transaction_date:c.invoice_date,original_amount:100};
+ const [f]=P.compare([payment],[q],[invoice]);assert.equal(f.flag,'partial');assert.equal(f.original,100);
+ assert.equal(P.compareReceipts([f],receipts)[0].receipt,'Matching invoice application in QBO');
+ assert.match(P.compareReceipts([f],[{...receipts[0],invoice:''}])[0].receipt,/Possible/);
+ assert.match(P.compareReceipts([f],[{...receipts[0],customer:'Someone else'}])[0].receipt,/No matching/);
+ assert.ok(P.receiptTitle(report));assert.throws(()=>I.parseReport('qbo',report));
+});
