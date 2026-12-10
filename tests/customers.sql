@@ -184,7 +184,11 @@ select public.gp_clear_collection_from_queue(id,'paid','Retry') from public.coll
 select public.gp_collections_reconcile_now();
 select pg_temp.check_that((select count(*)=3 from public.collection_actions where details->>'event'='manual_queue_clearance'),'retries preserve one audited action per clearance');
 select pg_temp.check_that((select count(*)=3 from public.collection_cases where manual_clear_reason is not null and status='reconciled'),'older snapshot does not reopen a manual clearance');
-select public.gp_collections_begin_snapshot('qbo','later-void.csv','2026-12-11','invoice_verification','partial',repeat('9',64),1) as later_manual \gset
+-- Simulate an overnight upload without supplying a future report date.
+reset role;
+update public.collection_cases set cleared_report_as_of=current_date-1 where invoice_number='402';
+set role authenticated;
+select public.gp_collections_begin_snapshot('qbo','later-void.csv',current_date,'invoice_verification','partial',repeat('9',64),1) as later_manual \gset
 insert into public.collection_source_rows(import_id,source,external_key,case_key,customer_name,normalized_customer,invoice_number,transaction_type,transaction_date,original_amount,open_balance,raw)
 values(:'later_manual','qbo','INV|EXAMPLE CUSTOMER|402','INV|EXAMPLE CUSTOMER|402','Example Customer','EXAMPLE CUSTOMER','402','invoice','2026-01-01',50,50,'{"balance_present":true}');
 select public.gp_collections_commit_snapshot(:'later_manual');
