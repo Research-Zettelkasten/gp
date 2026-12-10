@@ -50,12 +50,16 @@
   let customizeDialog=null,customizeReturn=null,customizeStatus=null,teamPanel=null,searchEmpty=null;
   const TEAM_IDS=['adminUsersPane','adminCommissionsPane','adminTimePane','adminFleetPane'];
   const personalKey=()=>activeUserId?`gp_navigation_v1_${activeUserId}`:null;
-  const currentItem=()=>isAdminPage()?(TEAM_IDS.includes(currentPane)?'navLinkAdmin':currentPane):(GP_NAV_CORE.items.find(i=>i.group==='workspace'&&(location.pathname.toLowerCase().endsWith('/'+i.path)||(/\/$/.test(location.pathname)&&i.id==='navLinkTime')))?.id||null);
+  // Production serves both /collections and /collections.html (also / for Time Clock).
+  const pageName=location.pathname.toLowerCase().split('/').filter(Boolean).pop()||'index';
+  const pageFile=pageName.replace(/\.html$/,'')+'.html';
+  const currentItem=()=>isAdminPage()?(TEAM_IDS.includes(currentPane)?'navLinkAdmin':currentPane):
+    (GP_NAV_CORE.items.find(i=>i.group==='workspace'&&i.path===pageFile)?.id||null);
   const permitted=id=>GP_NAV_CORE.allowed(verifiedProfile).some(i=>i.id===id);
   const shown=id=>permitted(id)&&GP_NAV_CORE.visible(personal,id,currentItem(),!!searchInput?.value.trim());
 
-  const isAdminPage=()=>/(^|\/)admin\.html$/i.test(location.pathname);
-  const currentModule=()=>/\/$/.test(location.pathname)?'navLinkTime':(Object.entries(MODULE_SECTIONS).find(([,m])=>location.pathname.toLowerCase().endsWith('/'+m.path.toLowerCase()))?.[0]||null);
+  const isAdminPage=()=>pageFile==='admin.html';
+  const currentModule=()=>Object.entries(MODULE_SECTIONS).find(([,m])=>m.path===pageFile)?.[0]||null;
   const adminEnabled=()=>!!(adminLink&&!adminLink.classList.contains('hidden'));
   const getUserPrefKey=()=>activeUserId?`gp_admin_dashboard_prefs_${activeUserId}`:null;
   function sanitizePrefs(raw){
@@ -451,7 +455,7 @@
     const safetyLink=document.createElement('a');
     safetyLink.id='navLinkSafety';safetyLink.href='safety.html';safetyLink.textContent='Safety';
     safetyLink.className='gp-nav-btn hidden';
-    if (location.pathname.toLowerCase().endsWith('/safety.html')) safetyLink.classList.add('active');
+    if (pageFile==='safety.html') safetyLink.classList.add('active');
     nav.append(safetyLink);
     moduleLinks=new Map([...nav.querySelectorAll('a[href][id]')].map(a=>[a.id,a]));
     nav.replaceChildren();
@@ -466,7 +470,7 @@
     nav.append(brand);
     const heading=document.createElement('div');heading.className='gp-side-workspace';heading.textContent='Workspace';nav.append(heading);
     homeLink=document.createElement('a');homeLink.href='home.html';homeLink.className='gp-side-link';homeLink.innerHTML='<span class="gp-side-icon" aria-hidden="true">⌂</span><span class="gp-side-title">My Home</span>';nav.append(homeLink);
-    if(/(^|\/)home\.html$/i.test(location.pathname)){homeLink.classList.add('active');homeLink.setAttribute('aria-current','page');}
+    if(pageFile==='home.html'){homeLink.classList.add('active');homeLink.setAttribute('aria-current','page');}
     const searchBox=document.createElement('label');searchBox.className='gp-side-search';
     const searchIcon=document.createElement('span');searchIcon.textContent='⌕';searchIcon.setAttribute('aria-hidden','true');
     searchInput=document.createElement('input');searchInput.type='search';searchInput.placeholder='Find a workspace…';searchInput.setAttribute('aria-label','Find a workspace or Management section');

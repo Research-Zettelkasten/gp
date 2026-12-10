@@ -67,7 +67,7 @@
   };
 
   const sensitiveCacheKeys = [
-    "gp_session_user", "gp_app_users", "gp_time_logs", "gp_commission_logs",
+    "gp_session_user", "gp_app_users", "gp_time_logs", "gp_employee_clock_week", "gp_commission_logs",
     "gp_vehicle_logs", "gp_fleet_garage", "gp_audit_logs", "gp_active_time_sessions",
     "glasspro_quotes_v1", "glasspro_competitors_v1", "glasspro_quote_exemptions_v1"
   ];

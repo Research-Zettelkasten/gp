@@ -29,7 +29,7 @@ const base='http://127.0.0.1:8768',mock=require('./fixtures/clock-browser-mock.c
   };
  }
  let reviews=[{id:90,employee_name:'Sam Employee',auth_user_id:employee,session_started_at_ms:Date.parse('2026-11-19T07:51:00-05:00'),due_at:'2026-11-20T00:01:00-05:00',default_ended_at:'2026-11-19T17:00:00-05:00',emergency:false,time_log_id:501,status:'pending',reason:'Automatic regular cutoff; existing timecard retained for review.',session_snapshot:{started_at:'2026-11-19T07:51:00-05:00'},candidate_time_log_ids:[501]},{id:91,employee_name:'Sam Employee',auth_user_id:employee,session_started_at_ms:Date.parse('2026-11-07T08:07:35-05:00'),due_at:'2026-11-08T00:01:00-05:00',default_ended_at:'2026-11-07T17:00:00-05:00',emergency:false,time_log_id:null,status:'pending',reason:'No default timecard. Lunch punches extend beyond the default end.',session_snapshot:{started_at:'2026-11-07T08:07:35-05:00',lunch_out_at:'2026-11-07T17:19:46-05:00'},candidate_time_log_ids:[]}];
- window.supabase.createClient=()=>{const c=make(),from=c.from,rpc=c.rpc;c.from=table=>{if(!['time_logs','gp_shift_close_reviews'].includes(table)&&!window.__dashboardData?.[table])return from(table);let start=0,end=499;const q={select(){return q;},order(){return q;},eq(){return q;},gte(){return q;},lte(){return q;},limit(n){end=n-1;return q;},range(a,b){start=a;end=b;return q;},then(a,b){return Promise.resolve({data:(window.__dashboardData?.[table]||(table==='gp_shift_close_reviews'?reviews:window.__testRole==='admin'?[legacy]:own)).slice(start,end+1),error:null}).then(a,b);}};return q;};
+ window.supabase.createClient=()=>{const c=make(),from=c.from,rpc=c.rpc;c.from=table=>{if(!['time_logs','gp_shift_close_reviews'].includes(table)&&!window.__dashboardData?.[table])return from(table);let start=0,end=499,min='',max='9999',onlyOwn=false;const q={select(){return q;},order(){return q;},eq(){return q;},or(){onlyOwn=true;return q;},gte(k,v){if(k==='work_date')min=v;return q;},lte(k,v){if(k==='work_date')max=v;return q;},limit(n){end=n-1;return q;},range(a,b){start=a;end=b;return q;},then(a,b){return Promise.resolve({data:(window.__dashboardData?.[table]||(table==='gp_shift_close_reviews'?reviews:window.__testRole==='admin'?[legacy]:own)).filter(row=>table!=='time_logs'||((!onlyOwn||!row.auth_user_id||row.auth_user_id===employee)&&row.work_date>=min&&row.work_date<=max)).slice(start,end+1),error:null}).then(a,b);}};return q;};
  if(window.__dashboardFixture){
   window.__dashboardUpdates={};
   c.channel=()=>{const channel={on(event,options,callback){window.__dashboardUpdates[options.table]=callback;return channel;},subscribe(callback){callback('SUBSCRIBED');return channel;}};return channel;};
@@ -41,9 +41,52 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});const context=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:'America/Los_Angeles'});
  await context.route('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',r=>r.fulfill({contentType:'application/javascript',body:mock}));await context.route('https://fonts.googleapis.com/**',r=>r.fulfill({contentType:'text/css',body:''}));await context.route('https://cdnjs.cloudflare.com/**',r=>r.fulfill({contentType:'application/javascript',body:'window.Papa={parse(){}};'}));
  page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.clock.install({time:new Date('2026-11-22T23:59:30-05:00')});await page.goto(base+'/index.html');await page.locator('#empWeekHours').filter({hasText:'15.00 hrs'}).waitFor();assert.equal(await page.locator('#recentTimeTable tr').count(),12,'all selected-week shifts appear');assert.equal(await page.locator('#empWeekFooter').textContent(),'15.00');
+ await page.clock.pauseAt(new Date('2026-11-22T23:59:40-05:00'));
+ const tick=()=>page.locator('#empOvertimeClock').textContent();
+ const seconds=text=>text.split(':').reduce((total,part)=>total*60+Number(part),0);
+ const displayed=async()=>(await tick()).match(/\d+:\d{2}:\d{2}/g).map(seconds);
+ const [total,remaining]=await displayed();
+ await page.evaluate(()=>{window.__firstShiftRow=document.querySelector('#recentTimeTable tr');});
+ await page.clock.runFor(3000);
+ assert.deepEqual(await displayed(),[total+3,remaining-3],'paid seconds count up and remaining seconds count down');
+ assert.equal(await page.evaluate(()=>window.__firstShiftRow===document.querySelector('#recentTimeTable tr')),true);
+ await page.locator('#empWeekPrevious').click();
+ assert.equal((await displayed())[0],total+3,'changing the history week leaves the current-week clock in place');
+ await page.clock.resume();
+ await page.locator('#empWeekCurrent').click();
  await page.locator('#empWeekPrevious').click();assert.equal(await page.locator('#empWeekHours').textContent(),'7.50 hrs');await page.locator('#empWeekCurrent').click();await page.clock.fastForward(60000);await page.locator('#empWeekRange').filter({hasText:'Nov 23, 2026'}).waitFor();assert.equal(await page.locator('#empWeekHours').textContent(),'0.00 hrs','Eastern Monday starts a fresh current week while browser is still Sunday');assert.match(await page.locator('#empOvertimeText').textContent(),/00\.00/);await page.locator('#empWeekPrevious').click();assert.equal(await page.locator('#empWeekHours').textContent(),'15.00 hrs','previous week remains intact');
  await page.locator('#empWeekDate').fill('2026-11-10');await page.locator('#empWeekDate').dispatchEvent('change');assert.equal(await page.locator('#empWeekHours').textContent(),'7.50 hrs');await page.locator('#empWeekCurrent').click();await page.locator('#empWeekPrevious').click();fs.mkdirSync('test-results',{recursive:true});await page.screenshot({path:'test-results/employee-week-desktop.png',fullPage:true,animations:'disabled'});await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth&&parseFloat(getComputedStyle(document.body).paddingLeft)===0);await page.screenshot({path:'test-results/employee-week-mobile.png',fullPage:true,animations:'disabled'});
- const admin=await context.newPage();admin.on('pageerror',e=>errors.push(e.message));await admin.addInitScript(()=>window.__testRole='admin');await admin.goto(base+'/admin.html#adminTimePane');await admin.locator('button[data-clock-user]').first().click();await admin.locator('#gpClockExisting').waitFor({state:'visible'});assert.match(await admin.locator('#gpClockSavedDetails').textContent(),/8\.13 paid hours/);await admin.locator('#gpClockReason').fill('Verified saved timecard and clearing the leftover active clock.');await admin.getByRole('button',{name:'Keep timecard & clear active clock',exact:true}).click();await admin.locator('#gpClockDialog').waitFor({state:'hidden'});assert.equal(await admin.evaluate(()=>window.__recoveryCalls.length),1);assert.equal(await admin.evaluate(()=>window.__recoveryCalls[0].p_time_log_id),'501');await admin.getByText('No employees are currently clocked in.',{exact:true}).waitFor();await admin.locator('[data-review="90"] [data-review-note]').fill('Verified original timecard hours and lunch with employee.');await admin.getByRole('button',{name:'Mark clock-out reviewed',exact:true}).click();await admin.locator('[data-review="90"]').waitFor({state:'hidden'});assert.equal(await admin.evaluate(()=>window.__reviewArgs.p_review_id),90);
+ // Hold the Auth reply across a page navigation and inspect what the employee can actually see.
+ const entry=await context.newPage(),loginSelector='#loginScreen';
+ await entry.route('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2',route=>route.fulfill({contentType:'application/javascript',body:mock+`
+ {const make=supabase.createClient;supabase.createClient=()=>{const c=make(),get=c.auth.getUser;
+ c.auth.getUser=async()=>{const mode=await new Promise(done=>window.finishVerification=done);
+ if(mode==='offline')return {data:{user:null},error:{status:503}};
+ if(mode==='guest')return {data:{user:null},error:{name:'AuthSessionMissingError'}};
+ return get();};return c;};}
+ `}));
+ for(const mode of ['employee','guest','offline']){
+  await entry.goto(base+'/index.html');await entry.waitForFunction(()=>typeof window.finishVerification==='function');
+  assert.equal(await entry.locator(loginSelector).isVisible(),false,'no sign-in form during session verification');
+  assert.equal(await entry.locator('#timeWorkspace').isVisible(),false,'clock stays hidden until verification');
+  await entry.evaluate(mode=>window.finishVerification(mode),mode);
+  if(mode==='employee'){
+   await entry.locator('#timeWorkspace').waitFor({state:'visible'});assert.equal(await entry.locator(loginSelector).isVisible(),false);
+  }else if(mode==='guest'){
+   await entry.locator('#authPinPane').waitFor({state:'visible'});
+  }else{
+   await entry.locator('#retrySessionCheck').waitFor({state:'visible'});assert.equal(await entry.locator(loginSelector).isVisible(),false);
+  }
+ }
+ await entry.goto(base+'/index.html?reset-test=1#type=recovery');await entry.locator('#authRecoveryPane').waitFor({state:'visible'});
+ await entry.close();
+ const admin=await context.newPage();admin.on('pageerror',e=>errors.push(e.message));await admin.addInitScript(()=>window.__testRole='admin');await admin.route(base+'/admin',route=>route.fulfill({contentType:'text/html',body:fs.readFileSync('admin.html','utf8')}));
+ await admin.goto(base+'/admin#adminTimePane');
+ await admin.locator('#gpNav-adminOverviewPane').waitFor();
+ await admin.evaluate(()=>window.__sameAdminPage=true);
+ await admin.locator('#gpNav-adminOverviewPane').click();
+ assert.equal(await admin.evaluate(()=>window.__sameAdminPage),true,'sidebar tabs on the production-style URL stay in the open page');
+ await admin.locator('#navLinkAdmin').click();await admin.locator('[data-team-pane="adminTimePane"]').click();await admin.locator('button[data-clock-user]').first().click();await admin.locator('#gpClockExisting').waitFor({state:'visible'});assert.match(await admin.locator('#gpClockSavedDetails').textContent(),/8\.13 paid hours/);await admin.locator('#gpClockReason').fill('Verified saved timecard and clearing the leftover active clock.');await admin.getByRole('button',{name:'Keep timecard & clear active clock',exact:true}).click();await admin.locator('#gpClockDialog').waitFor({state:'hidden'});assert.equal(await admin.evaluate(()=>window.__recoveryCalls.length),1);assert.equal(await admin.evaluate(()=>window.__recoveryCalls[0].p_time_log_id),'501');await admin.getByText('No employees are currently clocked in.',{exact:true}).waitFor();await admin.locator('[data-review="90"] [data-review-note]').fill('Verified original timecard hours and lunch with employee.');await admin.getByRole('button',{name:'Mark clock-out reviewed',exact:true}).click();await admin.locator('[data-review="90"]').waitFor({state:'hidden'});assert.equal(await admin.evaluate(()=>window.__reviewArgs.p_review_id),90);
  const unresolved=admin.locator('[data-review="91"]');
  await unresolved.getByRole('button',{name:'Resolve clock-out',exact:true}).click();
  assert.equal(await unresolved.getByLabel('Actual Lunch Out',{exact:true}).inputValue(),'2026-11-07T14:19');

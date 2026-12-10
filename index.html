@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <script src="gp-theme-init.js?v=20261123b"></script>
-  <script src="portal-utils.js?v=20261210speed"></script>
+  <script src="portal-utils.js?v=20261210clock"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>GLASSPRO | Sign-In & Time Clock</title>
@@ -185,6 +185,10 @@
     .decimal-box span { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.2px; color: #94A3B8; display: block; margin-bottom: 4px; }
     .decimal-box strong { font-family: 'JetBrains Mono', monospace; font-size: 44px; font-weight: 800; letter-spacing: 2px; }
 
+    #loginScreen[hidden], #sessionCheck[hidden] { display:none!important; }
+    #sessionCheck { margin:2rem auto; text-align:center; color:var(--muted); }
+    #empOvertimeClock {display:block;font-variant-numeric:tabular-nums;line-height:1.5;}
+    #empOvertimeText {display:block;font-size:12px;font-weight:600;line-height:1.5;}
     .ot-alert-banner { padding: 12px 16px; border-radius: var(--radius-md); font-size: 13px; font-weight: 700; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
     .ot-safe { background: var(--green-bg); color: #065F46; border: 1px solid #A7F3D0; }
     .ot-approaching { background: var(--amber-bg); color: #92400E; border: 1px solid #FDE68A; }
@@ -212,7 +216,7 @@
   <link rel="stylesheet" href="glasspro-theme.css?v=20261112">
 <link rel="stylesheet" href="gp-sidebar.css?v=20261123d">
 <script src="gp-sidebar-core.js?v=20261123e"></script>
-<script src="gp-sidebar.js?v=20261123e" defer></script>
+<script src="gp-sidebar.js?v=20261210routes" defer></script>
 <script src="gp-lunch-core.js?v=20261112b"></script>
 <link rel="stylesheet" href="gp-lunch.css?v=20261112b">
 <script src="gp-employee-home.js?v=20261210ops" defer></script>
@@ -220,10 +224,10 @@
 <link rel="stylesheet" href="gp-ux.css?v=20261123b">
 <script src="gp-shift-history.js?v=20261202"></script>
 <script src="gp-ux.js?v=20261210ops" defer></script>
-<script src="gp-time-core.js?v=20261123b"></script>
+<script src="gp-time-core.js?v=20261210live"></script>
 <script src="gp-clock-in-change.js?v=20261123e"></script>
 <link rel="stylesheet" href="gp-clock-in-change.css?v=20261124b">
-<script src="gp-lunch-requests.js?v=2" defer></script>
+<script src="gp-lunch-requests.js?v=20261210live" defer></script>
 <script src="gp-clock.js?v=20261123b"></script>
 <link rel="stylesheet" href="gp-time-history.css?v=20261123a">
 <script src="gp-home-core.js?v=20261123e"></script>
@@ -235,7 +239,7 @@
 <script src="gp-geolocation.js?v=1" defer></script>
 <script src="gp-location-requests.js?v=1" defer></script>
 <link rel="stylesheet" href="gp-location-requests.css?v=1">
-<script src="gp-leave.js?v=20261202d"></script>
+<script src="gp-leave.js?v=20261210live"></script>
 <style>
 .gp-leave-controls,.gp-leave-balances,.gp-leave-form{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:12px 0}.gp-leave-field{display:flex;flex-direction:column;gap:5px;flex:1 1 150px;min-width:0}.gp-leave-field input:not([type=checkbox]),.gp-leave-field select{width:100%;box-sizing:border-box}.gp-leave-field input[type=checkbox]{align-self:start;width:auto}.gp-leave-balance{flex:1 1 190px;border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-balance strong{font-size:21px}.gp-leave-form{border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-form h4{flex:0 0 100%;margin:0}.gp-leave-table{overflow-x:auto;margin:8px 0 18px}.gp-leave-table td{white-space:normal;min-width:80px}.gp-leave-table button{margin:2px}.gp-leave-panel p{font-size:12px;color:var(--muted)}
 .gp-leave-disclosure{margin-top:12px}.gp-leave-disclosure>summary{cursor:pointer;font-weight:800;padding:2px 0;color:inherit;line-height:1.5}.gp-leave-disclosure>summary:focus-visible{outline:2px solid currentColor;outline-offset:4px}.gp-leave-disclosure[open]>summary{padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:12px}#gpEmployeeLeave>.card-title{display:none}
@@ -286,7 +290,8 @@
     </div>
 
     <!-- Secure account-linked sign-in: original Auth account, RLS policies intact -->
-    <section id="loginScreen" class="gp-login-shell card" aria-label="Employee sign in">
+    <div id="sessionCheck"><p id="sessionCheckMessage" role="status">Checking your session…</p><button id="retrySessionCheck" type="button" class="btn-outline" hidden onclick="location.reload()">Retry</button></div>
+    <section id="loginScreen" hidden class="gp-login-shell card" aria-label="Employee sign in">
       <div class="gp-login-hero">
         <div>
           <div class="gp-login-eyebrow">GlassPro Operations Suite</div>
@@ -377,8 +382,8 @@
       <div class="gp-page-mark"><span class="gp-online-dot"></span>Employee workspace</div>
     </section>
       <div id="empOvertimeAlert" class="ot-alert-banner ot-safe">
-        <span id="empOvertimeText">Weekly Hours Status: 00.00 / 40.00 hrs</span>
-        <span id="empOvertimeBadge" class="badge badge-ok">Within Limit</span>
+        <div><strong id="empOvertimeClock" role="timer" aria-live="off">Loading weekly hours…</strong><span id="empOvertimeText"></span></div>
+        <span id="empOvertimeBadge" class="badge badge-ok" hidden>Within Limit</span>
       </div>
 
       <div class="sub-bar">
@@ -580,7 +585,13 @@
       el.style.color = ok ? "var(--green)" : "var(--red)";
     }
 
+    function finishSessionCheck(showLogin) {
+      document.getElementById("sessionCheck").hidden=true;
+      document.getElementById("loginScreen").hidden=!showLogin;
+      document.getElementById("loginScreen").classList.toggle("hidden",!showLogin);
+    }
     window.showAuthPane = function(mode) {
+      finishSessionCheck(true);
       ["authPinPane","authSignInPane","authSetupPane","authClaimPane","authRecoveryPane","authFirstPasswordPane"].forEach(id => document.getElementById(id)?.classList.add("hidden"));
       document.getElementById("authStandardTabs")?.classList.toggle("hidden", mode === "claim" || mode === "recovery" || mode === "firstPassword");
       document.getElementById("authTabPin")?.classList.toggle("active", mode === "pin");
@@ -591,8 +602,19 @@
       setAuthMessage("");
     };
 
-    async function finishAuthenticatedEntry(openTimeClock=true) {
+    function sessionCheckUnavailable(){
+      document.getElementById("sessionCheck").hidden=false;
+      document.getElementById("sessionCheckMessage").textContent="Could not verify your session. Check your connection and try again.";
+      document.getElementById("retrySessionCheck").hidden=false;
+    }
+    async function finishAuthenticatedEntry(openTimeClock=true,shouldContinue=()=>true) {
       const authState = await GP.getAuthProfile(supabaseClient);
+      if(!shouldContinue())return false;
+      if(authState.error&&openTimeClock){
+        const error=authState.error;
+        const signedOut=error.name==='AuthSessionMissingError'||[401,403].includes(error.status)||['session_not_found','refresh_token_not_found','bad_jwt'].includes(error.code);
+        if(!signedOut){sessionCheckUnavailable();return false;}
+      }
       if (!authState.user) { GP.clearSensitiveLocalCache(); showAuthPane("pin"); return false; }
       if (!authState.profile) {
         document.getElementById("claimSignedInEmail").textContent = `Signed in as ${authState.user.email || "this Auth account"}.`;
@@ -606,9 +628,8 @@
         return false;
       }
       if (authState.profile.active === false) {
-        setAuthMessage("This employee profile is inactive. Contact a manager.");
         await GP.signOut(supabaseClient, null);
-        showAuthPane("signIn");
+        showAuthPane("signIn");setAuthMessage("This employee profile is inactive. Contact a manager.");
         return false;
       }
       if(openTimeClock){
@@ -756,11 +777,12 @@
 
     async function initializeAuthPortal() {
       const carried = sessionStorage.getItem("gp_auth_error");
-      if (carried) { sessionStorage.removeItem("gp_auth_error"); setAuthMessage(carried); }
-      if (!supabaseClient?.auth) return setAuthMessage("Supabase Auth is unavailable. Check the portal connection settings.");
+      if (carried) sessionStorage.removeItem("gp_auth_error");
+      if (!supabaseClient?.auth) return sessionCheckUnavailable();
 
       let recoveryMode = /(?:^|[&#?])type=recovery(?:&|$)/.test(window.location.href);
       supabaseClient.auth.onAuthStateChange((event) => {
+        if(event==="SIGNED_OUT"&&activeUser)setTimeout(()=>location.reload(),0);
         if (event === "PASSWORD_RECOVERY") {
           recoveryMode = true;
           setTimeout(() => showAuthPane("recovery"), 0);
@@ -773,7 +795,12 @@
         showAuthPane("recovery");
         return;
       }
-      await finishAuthenticatedEntry();
+      try {
+        const entered=await finishAuthenticatedEntry(true,()=>!recoveryMode);
+        if(!entered&&carried&&!document.getElementById("loginErrorMsg").textContent)setAuthMessage(carried);
+      } catch(error) {
+        if(!activeUser)sessionCheckUnavailable();else showToast("Could not finish loading the time clock. Refresh to retry.");
+      }
     }
 
     const MOS_SOPS = {
@@ -790,7 +817,8 @@
     };
 
     let activeUser = null;
-    let timeLogs = [];
+    const weekCards=new Map(),weekReads=new Map(),weekErrors=new Set();
+    let activePolicy=null,calendarDay=null;
     let liveInterval = null;
 
     function format00(num) {
@@ -828,7 +856,7 @@
       window.GP_UX?.onSignedIn?.(activeUser,supabaseClient);
 
       document.body.classList.remove('gp-auth-mode');
-      document.getElementById("loginScreen").classList.add("hidden");
+      finishSessionCheck(false);
       document.getElementById("activeUserBanner").classList.remove("hidden");
       document.getElementById("mainNavBar").classList.remove("hidden");
 
@@ -839,7 +867,7 @@
         document.getElementById("timeWorkspace").classList.add("hidden");
         if (!redirectToFirstAllowedModule(activeUser)) {
           document.getElementById("loginErrorMsg").textContent = "Your account does not currently have access to a portal module. Contact a manager.";
-          document.getElementById("loginScreen").classList.remove("hidden");
+          finishSessionCheck(true);
           document.getElementById("activeUserBanner").classList.add("hidden");
           document.getElementById("mainNavBar").classList.add("hidden");
         }
@@ -851,7 +879,7 @@
       GP_LOCATION_REQUESTS.mountEmployee({client:supabaseClient, getUser:()=>activeUser});
       void window.GP_PUSH.mount(supabaseClient, activeUser);
       employeeLunchRequests ??= GP_LUNCH_REQUESTS.mountEmployee({
-        client:supabaseClient, getUser:()=>activeUser, getShifts:()=>({live:activeLunchState, cards:timeLogs})
+        client:supabaseClient, getUser:()=>activeUser, getShifts:()=>({live:activeLunchState, cards:weekCards.get(GP_TIME.week())?.rows||[]})
       });
       // mosQuickBar hidden per user preference
 
@@ -881,6 +909,8 @@
 
     window.logoutPortal = async function() {
       activeUser = null;
+      weekCards.clear();weekReads.clear();weekErrors.clear();activePolicy=null;calendarDay=null;
+      employeeWeek=null;employeeWeekFollowsNow=true;
       document.getElementById("gpEmployeeLeave")?.replaceChildren();
       document.getElementById("gpEmployeeLeaveDisclosure").open = false;
       employeeLunchRequests?.reset();
@@ -892,7 +922,7 @@
       document.getElementById("mainNavBar").classList.add("hidden");
       document.getElementById("mosQuickBar").classList.add("hidden");
       document.body.classList.add('gp-auth-mode');
-      document.getElementById("loginScreen").classList.remove("hidden");
+      finishSessionCheck(true);
       showAuthPane("pin");
     };
 
@@ -1016,14 +1046,16 @@
     async function restoreActiveTimeSession(refreshClosedHistory=true) {
       if (!activeUser || !isCloudConnected) return false;
       try {
-        const row = await GP_CLOCK.readActive(supabaseClient, String(activeUser.auth_user_id));
+        const owner=activeUser.auth_user_id;
+        const row = await GP_CLOCK.readActive(supabaseClient,String(owner));
+        if(activeUser?.auth_user_id!==owner)return false;
         if (!row) {
           const wasActive=!!localStorage.getItem(getClockKey());
           // A confirmed absent session also clears punches ended by a manager or the scheduler.
           localStorage.removeItem(getClockKey());localStorage.removeItem(getClockLocKey());localStorage.removeItem(getClockCoordsKey());
           localStorage.removeItem('gp_clock_out_saved_'+activeUser.auth_user_id);
           activeLunchState=null;window.GP_CLOCK_IN?.setSession?.(null);window.GP_HOME?.updateData?.({session:null,shiftReady:true});
-          if(wasActive&&refreshClosedHistory)await fetchTimeLogs();
+          if(wasActive&&refreshClosedHistory)await fetchTimeLogs(true);
           return true;
         }
         localStorage.setItem(getClockKey(),String(row.started_at_ms));
@@ -1031,7 +1063,7 @@
         localStorage.setItem(getClockCoordsKey(),row.clock_in_coords||"");
         activeLunchState=lunchStateFromRow(row);window.GP_CLOCK_IN?.setSession?.(row);
         window.GP_HOME?.updateData?.({session:row,shiftReady:true});
-        renderLunchState();return true;
+        return true;
       } catch (e) { return false; } // A failed read never erases an active punch.
     }
 
@@ -1100,7 +1132,7 @@
         document.getElementById("punchStatusText").className = "badge badge-navy";
         document.getElementById("btnClockIn").classList.remove("hidden");
         document.getElementById("btnClockOut").classList.add("hidden");
-        updateOvertimeBanner();
+        refreshLiveTimer();
         return;
       }
 
@@ -1113,17 +1145,34 @@
       renderLunchState();
 
       refreshLiveTimer();
-      liveInterval = setInterval(refreshLiveTimer, 10000);
+      liveInterval = setInterval(()=>{if(!document.hidden)refreshLiveTimer();},1000);
     }
 
-    window.refreshLiveTimer = function() {
-      if (!activeUser) return;
-      const savedStart = localStorage.getItem(getClockKey());
-      if (!savedStart) return;
-      document.getElementById("liveDecimalDisplay").textContent = format00(activeWeekEstimate());
-      renderHistoryTable();
-      renderLunchState();
-      updateOvertimeBanner();
+    function setClockText(id,value){
+      const el=document.getElementById(id);if(el.textContent!==value)el.textContent=value;
+    }
+    window.refreshLiveTimer = function(){
+      if(!activeUser)return;
+      const now=Date.now(),day=GP_TIME.day(now),current=GP_TIME.week(day);
+      if(calendarDay!==day){
+        const previous=calendarDay;calendarDay=day;
+        if(previous&&GP_TIME.week(previous)!==current)void readEmployeeWeek(current).then(()=>{renderHistoryTable();refreshLiveTimer();});
+        renderHistoryTable();
+      }
+      const original=Number(localStorage.getItem(getClockKey()));
+      const start=original?GP_TIME.effectiveStart({...activeLunchState,started_at_ms:original}):0;
+      if(start&&activePolicy?.start!==start)activePolicy={start,week:GP_TIME.week(GP_TIME.day(start)),...GP_TIME.policy(start)};
+      const end=start&&now>=activePolicy.dueAt?activePolicy.endAt:now;
+      const seconds=start?GP_TIME.paidSeconds(activeLunchState,start,end):0;
+      const shiftWeek=start?activePolicy.week:null;
+      setClockText('liveDecimalDisplay',format00(seconds/3600));
+      if(activeLunchState?.lunch_out_at&&!activeLunchState.lunch_in_at)setClockText('lunchDurationDisplay',Math.round(lunchBreakMinutes(now))+'m');
+      const summary=weekCards.get(employeeWeek);
+      if(summary){
+        const estimate=seconds/3600;
+        setClockText('empWeekLive',shiftWeek===employeeWeek?'Active shift estimate: '+estimate.toFixed(2)+' hrs · Total including active: '+(summary.hours+estimate).toFixed(2)+' hrs. Active estimates are separate from saved timecards.':summary.unpaidMinutes+' recorded unpaid lunch minutes. Recorded totals include entries awaiting manager review.');
+      }
+      updateOvertimeBanner(current,shiftWeek===current?seconds:0,shiftWeek===current,Boolean(start&&now<activePolicy.dueAt));
     };
 
     window.clockOutNow = async function() {
@@ -1143,106 +1192,98 @@
         localStorage.removeItem("gp_clock_out_saved_"+activeUser.auth_user_id);
         activeLunchState=null;
         if(liveInterval){clearInterval(liveInterval);liveInterval=null;}
-        await resumeClockState();await fetchTimeLogs();
+        await resumeClockState();await fetchTimeLogs(true);
         showToast(result.already_closed?"This shift was already clocked out; your clock is now up to date.":reason?"Clocked out. Your no-lunch explanation is pending manager review.":"Shift saved and clocked out.");
       }catch(e){alert("Clock-out was not confirmed: "+String(e.message||e));await resumeClockState();}
       finally{btn.disabled=false;btn.textContent="Clock Out & Sync Shift";}
     };
 
-    async function fetchTimeLogs() {
-      timeLogs = JSON.parse(localStorage.getItem("gp_time_logs") || "[]");
-      if (isCloudConnected) {
-        try {
-          const uRes = await supabaseClient.from("app_users").select("*").order("id", { ascending: true });
-          if (uRes.data && uRes.data.length > 0) {
-            const mergedUsers = uRes.data.map(u => ({
-              ...u,
-              perm_quotes: u.perm_quotes !== false,
-              perm_commission: u.perm_commission !== false
-            }));
-            localStorage.setItem("gp_app_users", JSON.stringify(mergedUsers));
-            window.PORTAL_USERS = mergedUsers.slice();
-            if (activeUser) {
-              const fresh = mergedUsers.find(u => String(u.auth_user_id || "") === String(activeUser.auth_user_id || ""));
-              if (fresh) {
-                activeUser = GP.storeSessionUser({ ...activeUser, ...fresh });
-                GP.applyNavPermissions(activeUser);
-                if (activeUser.perm_time === false) {
-                  document.getElementById("timeWorkspace").classList.add("hidden");
-                  redirectToFirstAllowedModule(activeUser);
-                  return;
-                }
+    async function readEmployeeWeek(week,refresh=false,afterPunch=false){
+      const user=activeUser;
+      if(!user||(!refresh&&weekCards.has(week)&&!weekErrors.has(week)))return;
+      if(!afterPunch&&weekReads.has(week))return weekReads.get(week);
+      const read=Promise.resolve().then(async()=>{
+        try{
+          const query=supabaseClient.from('time_logs').select('*')
+            .gte('work_date',week).lte('work_date',GP_TIME.addDays(week,6))
+            .or('auth_user_id.eq.'+user.auth_user_id+',auth_user_id.is.null').order('id',{ascending:false});
+          const rows=await GP.fetchAllRows(query);
+          if(activeUser?.auth_user_id!==user.auth_user_id||weekReads.get(week)!==read)return;
+          const summary=GP_TIME.summary(rows,user,week);
+          weekCards.set(week,summary);weekErrors.delete(week);
+          if(week===GP_TIME.week()){
+            try{
+              const snapshot=JSON.stringify({userId:user.auth_user_id,week,rows:summary.rows});
+              if(localStorage.getItem('gp_employee_clock_week')!==snapshot)localStorage.setItem('gp_employee_clock_week',snapshot);
+            }catch{}
+          }
+        }catch{
+          if(activeUser?.auth_user_id!==user.auth_user_id||weekReads.get(week)!==read)return;
+          weekErrors.add(week);
+          if(!weekCards.has(week)){
+            try{
+              const cached=JSON.parse(localStorage.getItem('gp_employee_clock_week')||'null');
+              if(cached?.userId===user.auth_user_id&&cached.week===week&&Array.isArray(cached.rows)){
+                weekCards.set(week,GP_TIME.summary(cached.rows,user,week));
               }
-            }
+            }catch{}
           }
-          const tRes = { data: await GP.fetchAllRows(supabaseClient.from("time_logs").select("*").order("id", { ascending: false })) };
-          if (tRes.data) {
-            timeLogs = tRes.data; // A successful cloud read supersedes cached records.
-            localStorage.setItem("gp_time_logs", JSON.stringify(timeLogs));
-          }
-        } catch (e) {}
-      }
-      updateOvertimeBanner();
-      renderHistoryTable();
-      window.GP_HOME?.render?.();
+        }
+      });
+      weekReads.set(week,read);
+      try{await read;}finally{if(weekReads.get(week)===read)weekReads.delete(week);}
     }
-
-    function updateOvertimeBanner() {
-      if (!activeUser) return;
-      let hrs = GP_TIME.summary(timeLogs, activeUser, GP_TIME.week()).hours;
-
-      const savedStart = localStorage.getItem(getClockKey());
-      if (savedStart && GP_TIME.inWeek(GP_TIME.day(GP_TIME.effectiveStart(activeLunchState||{started_at_ms:Number(savedStart)})), GP_TIME.week())) hrs += activeWeekEstimate();
-
-      const isPT = activeUser.employment_type === "Part-Time";
-      const cap = isPT ? 30.0 : 40.0;
-      const warn = isPT ? 25.0 : 35.0;
-      const crit = isPT ? 28.0 : 38.0;
-      const rem = Math.max(0, cap - hrs);
-
-      const banner = document.getElementById("empOvertimeAlert");
-      const text = document.getElementById("empOvertimeText");
-      const badge = document.getElementById("empOvertimeBadge");
-
-      if (hrs > cap) {
-        banner.className = "ot-alert-banner ot-exceeded";
-        badge.className = "badge badge-issue";
-        badge.textContent = isPT ? "PT CAP EXCEEDED" : "OVERTIME ACTIVE";
-        text.textContent = `${isPT ? 'Part-Time Cap' : 'Overtime'} Alert: ${format00(hrs)} / ${format00(cap)} hrs (+${format00(hrs - cap)} hrs over)`;
-      } else if (hrs >= crit) {
-        banner.className = "ot-alert-banner ot-critical";
-        badge.className = "badge badge-issue";
-        badge.textContent = "CRITICAL ALERT";
-        text.textContent = `Critical Warning: ${format00(hrs)} / ${format00(cap)} hrs (Only ${format00(rem)} hrs remaining)`;
-      } else if (hrs >= warn) {
-        banner.className = "ot-alert-banner ot-approaching";
-        badge.className = "badge badge-warn";
-        badge.textContent = "APPROACHING LIMIT";
-        text.textContent = `Approaching Limit: ${format00(hrs)} / ${format00(cap)} hrs (${format00(rem)} hrs remaining)`;
-      } else {
-        banner.className = "ot-alert-banner ot-safe";
-        badge.className = "badge badge-ok";
-        badge.textContent = "WITHIN LIMIT";
-        text.textContent = `Weekly Hours Status: ${format00(hrs)} / ${format00(cap)} hrs (${format00(rem)} hrs remaining)`;
-      }
+    async function fetchTimeLogs(afterPunch=false) {
+      if(!activeUser)return;
+      const current=GP_TIME.week();
+      const weeks=new Set([current,employeeWeekFollowsNow?current:employeeWeek||current]);
+      await Promise.all([...weeks].map(week=>readEmployeeWeek(week,true,afterPunch)));
+      if(activeUser){renderHistoryTable();refreshLiveTimer();}
     }
-
+    async function refreshTimeProfile(){
+      const id=activeUser?.auth_user_id;if(!id)return;
+      const {data,error}=await supabaseClient.from('app_users').select('*').eq('auth_user_id',id).maybeSingle();
+      if(error||id!==activeUser?.auth_user_id)return;
+      if(!data||data.active===false){await logoutPortal();return;}
+      if(data.perm_time===false){document.getElementById('timeWorkspace').classList.add('hidden');if(!redirectToFirstAllowedModule(data))await logoutPortal();return;}
+      const changed=Object.keys(data).some(key=>JSON.stringify(activeUser[key])!==JSON.stringify(data[key]));
+      if(changed){activeUser=GP.storeSessionUser({...activeUser,...data});GP.applyNavPermissions(activeUser);setClockText('activeUserTypeBadge',activeUser.employment_type||'Full-Time');refreshLiveTimer();}
+    }
+    function updateOvertimeBanner(week,seconds,active,beforeCutoff) {
+      const saved=weekCards.get(week),badge=document.getElementById('empOvertimeBadge');
+      badge.hidden=!saved;
+      if(!saved){
+        setClockText('empOvertimeClock',weekErrors.has(week)?'Weekly hours unavailable. Checking again shortly.':'Loading weekly hours…');
+        setClockText('empOvertimeText','');return;
+      }
+      const partTime=activeUser.employment_type==='Part-Time',cap=partTime?30:40;
+      const total=Math.round(saved.hours*3600)+seconds,limit=cap*3600;
+      const exceeded=total>limit,critical=total>=(partTime?28:38)*3600,warning=total>=(partTime?25:35)*3600;
+      const banner=document.getElementById('empOvertimeAlert');
+      const level=exceeded?'exceeded':critical?'critical':warning?'approaching':'safe';
+      const badgeClass='badge '+(critical?'badge-issue':warning?'badge-warn':'badge-ok');
+      if(banner.className!=='ot-alert-banner ot-'+level)banner.className='ot-alert-banner ot-'+level;
+      if(badge.className!==badgeClass)badge.className=badgeClass;
+      setClockText('empOvertimeBadge',exceeded?(partTime?'PT CAP EXCEEDED':'OVERTIME ACTIVE'):critical?'CRITICAL ALERT':warning?'APPROACHING LIMIT':'WITHIN LIMIT');
+      const lunch=active&&activeLunchState?.lunch_out_at&&!activeLunchState?.lunch_in_at;
+      const label=active?(beforeCutoff?(lunch?'Weekly time (on lunch)':'Live weekly time'):'Weekly time (cutoff reached)'):'Recorded weekly time';
+      setClockText('empOvertimeClock',label+' · '+GP_TIME.duration(total)+' · '+GP_TIME.duration(Math.abs(limit-total))+(exceeded?' over':' remaining'));
+      setClockText('empOvertimeText',format00(total/3600)+' / '+format00(cap)+' hrs'+(weekErrors.has(week)?' · Last loaded timecards':''));
+    }
     let employeeWeek=null,employeeWeekFollowsNow=true;
-    function activeWeekEstimate(){
-      const original=Number(localStorage.getItem(getClockKey()));if(!original)return 0;const start=GP_TIME.effectiveStart({...activeLunchState,started_at_ms:original});
-      const policy=GP_TIME.policy(start),end=Date.now()>=policy.dueAt?policy.endAt:Date.now();
-      return GP_CLOCK.preview({...activeLunchState,started_at_ms:start},end).hours;
-    }
-    function selectEmployeeWeek(value,follow=false){
+    async function selectEmployeeWeek(value,follow=false){
       if(!GP_TIME.validDay(value))return;
-      employeeWeek=GP_TIME.week(value);employeeWeekFollowsNow=follow||employeeWeek===GP_TIME.week();renderHistoryTable();
+      employeeWeek=GP_TIME.week(value);employeeWeekFollowsNow=follow||employeeWeek===GP_TIME.week();
+      renderHistoryTable();refreshLiveTimer();
+      await readEmployeeWeek(employeeWeek);
+      renderHistoryTable();refreshLiveTimer();
     }
     function shiftHistoryClock(value){return GP_SHIFT_HISTORY.format(value,GP_SHIFT_HISTORY.military(activeUser));}
     window.addEventListener('gp:shift-time-format',()=>{if(activeUser)renderHistoryTable();});
-    window.printMyShiftHistory=function(){if(!activeUser)return;const week=employeeWeek||GP_TIME.week();const summary=GP_TIME.summary(timeLogs,activeUser,week);GP_SHIFT_HISTORY.print({rows:summary.rows,start:week,end:GP_TIME.addDays(week,6),user:activeUser});};
+    window.printMyShiftHistory=function(){if(!activeUser)return;const week=employeeWeek||GP_TIME.week();const summary=weekCards.get(week);if(!summary)return showToast("Wait for the selected week to load.");GP_SHIFT_HISTORY.print({rows:summary.rows,start:week,end:GP_TIME.addDays(week,6),user:activeUser});};
     window.exportMyShiftHistory=function(){
       if(!activeUser)return;
-      const week=employeeWeek||GP_TIME.week(),rows=GP_TIME.summary(timeLogs,activeUser,week).rows;
+      const week=employeeWeek||GP_TIME.week(),rows=weekCards.get(week)?.rows;if(!rows)return showToast("Wait for the selected week to load.");
       const cell=v=>{let t=String(v??'');if(/^[=+\-@\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
       const data=[['Date','Clock In','Clock Out','Lunch Out','Lunch Back','Break Minutes','Recorded Paid Hours','Location','Notes'],...rows.map(r=>[r.work_date,r.clock_in?shiftHistoryClock(r.clock_in):'',r.clock_out?shiftHistoryClock(r.clock_out):'',r.lunch_out_time?shiftHistoryClock(r.lunch_out_time):'',r.lunch_in_time?shiftHistoryClock(r.lunch_in_time):'',r.break_minutes||0,format00(r.decimal_hours),r.clock_in_location||'',r.notes||''])];
       const url=URL.createObjectURL(new Blob([data.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='GLASSPRO_My_Shifts_'+week+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
@@ -1250,14 +1291,14 @@
     function renderHistoryTable() {
       if (!activeUser) return;
       const current=GP_TIME.week();if(!employeeWeek||employeeWeekFollowsNow)employeeWeek=current;
-      const summary=GP_TIME.summary(timeLogs,activeUser,employeeWeek),myLogs=summary.rows;
+      const summary=weekCards.get(employeeWeek),myLogs=summary?.rows||[];
       const dateLabel=day=>new Date(day+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});
       document.getElementById('empWeekRange').textContent=dateLabel(employeeWeek)+' – '+dateLabel(GP_TIME.addDays(employeeWeek,6))+(employeeWeek===current?' · Current week':' · Previous week');
       if(document.activeElement!==document.getElementById('empWeekDate'))document.getElementById('empWeekDate').value=employeeWeek;document.getElementById('empWeekDate').max=GP_TIME.day();
       document.getElementById('empWeekNext').disabled=employeeWeek>=current;
-      document.getElementById('empWeekHours').textContent=summary.hours.toFixed(2)+' hrs';document.getElementById('empWeekShifts').textContent=String(myLogs.length);document.getElementById('empWeekReviews').textContent=String(summary.review);document.getElementById('empWeekFooter').textContent=summary.hours.toFixed(2);
-      const originalStart=Number(localStorage.getItem(getClockKey())),start=originalStart?GP_TIME.effectiveStart({...activeLunchState,started_at_ms:originalStart}):0,active=start&&GP_TIME.inWeek(GP_TIME.day(start),employeeWeek),estimate=active?activeWeekEstimate():0;
-      document.getElementById('empWeekLive').textContent=active?'Active shift estimate: '+estimate.toFixed(2)+' hrs · Total including active: '+(summary.hours+estimate).toFixed(2)+' hrs. Active estimates are separate from saved timecards.':summary.unpaidMinutes+' recorded unpaid lunch minutes. Recorded totals include entries awaiting manager review.';
+      setClockText('empWeekHours',summary?summary.hours.toFixed(2)+' hrs':'—');
+      setClockText('empWeekShifts',summary?String(myLogs.length):'—');setClockText('empWeekReviews',summary?String(summary.review):'—');setClockText('empWeekFooter',summary?summary.hours.toFixed(2):'—');
+      if(!summary)setClockText('empWeekLive','');
       const tbody = document.getElementById('recentTimeTable');
       const markup=myLogs.map(r=>{
         const validCoords=/^-?\d{1,3}(?:\.\d+)?,-?\d{1,3}(?:\.\d+)?$/.test(r.clock_in_coords||'');
@@ -1268,15 +1309,14 @@
         ${r.auto_clocked_out?'<div class="badge badge-warn">Automatic clock-out</div>':''}
         ${r.clock_out_review_status==='pending'?'<div class="badge badge-warn">Clock-out pending manager review</div>':r.clock_out_review_status==='approved'?'<div class="badge badge-ok">Clock-out reviewed</div>':''}
         ${r.lunch_review_status==='pending'?'<div class="badge badge-warn">No lunch — pending manager review</div>':r.lunch_review_status==='rejected'?'<div class="badge badge-issue">Lunch exception rejected — contact manager</div>':r.lunch_review_status==='approved'?'<div class="badge badge-ok">No lunch approved</div>':''}</td><td class="mono" style="font-weight:800;">${format00(r.decimal_hours)}</td></tr>`;
-      }).join('')||'<tr><td colspan="4" style="text-align:center;color:var(--muted);">No completed shifts for this week. Use Previous week or Jump to a date to view earlier records.</td></tr>';
+      }).join('')||'<tr><td colspan="4" style="text-align:center;color:var(--muted);">'+(summary?'No completed shifts for this week. Use Previous week or Jump to a date to view earlier records.':weekErrors.has(employeeWeek)?'Could not load this week. Select it again to retry.':'Loading this week’s shifts…')+'</td></tr>';
       if(tbody._gpMarkup!==markup){tbody._gpMarkup=markup;tbody.innerHTML=markup;}
     }
 
     // PRIVATE ON-DEMAND PAY CALCULATOR
     function initPayCalculator() {
       if (!activeUser) return;
-      const myLogs = timeLogs.filter(r => (r.employee_name || "").toLowerCase() === activeUser.employee_name.toLowerCase() && GP.isInCurrentWeek(r.work_date));
-      const hrs = myLogs.reduce((acc, r) => acc + parseFloat(r.decimal_hours || 0), 0);
+      const hrs = weekCards.get(GP_TIME.week())?.hours||0;
       document.getElementById("calcTotalHrs").textContent = format00(hrs);
       wipePayCalculator();
     }
@@ -1286,8 +1326,7 @@
       const comm = parseFloat(document.getElementById("calcCommissionInput").value) || 0;
       if (rate <= 0 && comm <= 0) return wipePayCalculator();
 
-      const myLogs = timeLogs.filter(r => (r.employee_name || "").toLowerCase() === activeUser.employee_name.toLowerCase() && GP.isInCurrentWeek(r.work_date));
-      const hrs = myLogs.reduce((acc, r) => acc + parseFloat(r.decimal_hours || 0), 0);
+      const hrs = weekCards.get(GP_TIME.week())?.hours||0;
       const regHrs = Math.min(40.0, hrs);
       const otHrs = Math.max(0, hrs - 40.0);
 
@@ -1319,7 +1358,7 @@
       document.getElementById('empWeekNext').onclick=()=>{const next=GP_TIME.addDays(employeeWeek||GP_TIME.week(),7);if(next<=GP_TIME.week())selectEmployeeWeek(next);};
       document.getElementById('empWeekCurrent').onclick=()=>selectEmployeeWeek(GP_TIME.day(),true);
       document.getElementById('empWeekDate').onchange=e=>{if(GP_TIME.validDay(e.target.value)&&e.target.value<=GP_TIME.day())selectEmployeeWeek(e.target.value);};
-      setInterval(()=>{if(activeUser&&!document.hidden){renderHistoryTable();updateOvertimeBanner();}},15000);
+
 
 
       document.getElementById("authPassword")?.addEventListener("keydown", e => { if (e.key === "Enter") signInPortal(); });
@@ -1330,8 +1369,10 @@
       await initializeAuthPortal();
       function refreshEmployeeClock() {
         if (!activeUser || document.hidden) return;
-        fetchTimeLogs();
-        if (!document.getElementById("btnClockOut").disabled) resumeClockState();
+        refreshLiveTimer();
+        void refreshTimeProfile().catch(()=>{});
+        void fetchTimeLogs();
+        if (!document.getElementById("btnClockOut").disabled) void resumeClockState(false);
       }
       setInterval(refreshEmployeeClock,60000);
       document.addEventListener("visibilitychange",refreshEmployeeClock);

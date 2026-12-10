@@ -94,7 +94,10 @@ function mount({client,getUser,admin=false}){
   const {error}=await client.from('gp_leave_requests').insert(rows);if(error)throw Error(error.message);note.value='';
  });});
  function decide(r,next){const reason=admin?prompt('Reason for '+next+' (required):'):null;if(admin&&!reason?.trim())return;if(!admin&&!confirm('Cancel this pending request?'))return;run(async()=>{const {data,error}=await client.from('gp_leave_requests').update({status:next,decision_note:reason?.trim()||''}).eq('id',r.id).eq('status',r.status).select('id');if(error)throw Error(error.message);if(data?.length!==1)throw Error('Request changed; refresh and review.');});}
- year.addEventListener('change',refresh);btn(controls,'Refresh',refresh);document.getElementById(admin?'gpAdminLeaveDisclosure':'gpEmployeeLeaveDisclosure')?.addEventListener('toggle',e=>{if(e.currentTarget.open)refresh();});refresh();
+ year.addEventListener('change',refresh);btn(controls,'Refresh',refresh);
+ const disclosure=document.getElementById(admin?'gpAdminLeaveDisclosure':'gpEmployeeLeaveDisclosure');
+ disclosure?.addEventListener('toggle',e=>{if(e.currentTarget.open)refresh();});
+ if(admin||!disclosure||disclosure.open)refresh();
 }
 function mountWeekly({client,getUser,getWeek,onSaved}){
  const host=document.getElementById('gpWeeklyLeave');if(!host||!getUser()?.perm_admin)return;
