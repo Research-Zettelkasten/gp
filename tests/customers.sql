@@ -173,4 +173,25 @@ select public.gp_collections_clear_insurance(:'insurance_id','Confirmed carrier 
 select pg_temp.check_that((select count(*)=1 from public.collection_actions where case_id=:'insurance_id' and details->>'qbo_posting_reference'='QBO-405' and details->>'insurance_remittance'='EFT-45'),'verified insurance references preserved');
 reset role;
 
+\ir ../supabase/migrations/20261210144000_collection_queue_clearance.sql
+begin;
+set role authenticated;
+select pg_temp.expect_error(format('select public.gp_clear_collection_from_queue(%L,%L,%L)',:'case_id','other',''),'Choose Paid');
+select public.gp_clear_collection_from_queue(id,case invoice_number when '401' then 'paid' when '402' then 'deleted' else 'voided' end,'Verified in source')
+ from public.collection_cases where invoice_number in ('401','402','403');
+select pg_temp.check_that((select count(distinct manual_clear_reason)=3 from public.collection_cases where invoice_number in ('401','402','403') and status='reconciled' and cleared_import_id is null and next_follow_up is null),'all manual reasons archive only the selected invoice');
+select public.gp_clear_collection_from_queue(id,'paid','Retry') from public.collection_cases where invoice_number='401';
+select public.gp_collections_reconcile_now();
+select pg_temp.check_that((select count(*)=3 from public.collection_actions where details->>'event'='manual_queue_clearance'),'retries preserve one audited action per clearance');
+select pg_temp.check_that((select count(*)=3 from public.collection_cases where manual_clear_reason is not null and status='reconciled'),'older snapshot does not reopen a manual clearance');
+select public.gp_collections_begin_snapshot('qbo','later-void.csv','2026-12-11','invoice_verification','partial',repeat('9',64),1) as later_manual \gset
+insert into public.collection_source_rows(import_id,source,external_key,case_key,customer_name,normalized_customer,invoice_number,transaction_type,transaction_date,original_amount,open_balance,raw)
+values(:'later_manual','qbo','INV|EXAMPLE CUSTOMER|402','INV|EXAMPLE CUSTOMER|402','Example Customer','EXAMPLE CUSTOMER','402','invoice','2026-01-01',50,50,'{"balance_present":true}');
+select public.gp_collections_commit_snapshot(:'later_manual');
+select pg_temp.check_that((select status='reconciled' and manual_clear_reason='deleted' from public.collection_cases where invoice_number='402'),'new contradictory balance preserves manual decision for reconciliation review');
+reset role;
+update public.collection_cases set status='open' where invoice_number='401';
+select pg_temp.check_that((select manual_clear_reason is null and cleared_at is null from public.collection_cases where invoice_number='401'),'reopening removes the current disposition while preserving history');
+rollback;
+
 \ir report-payments.sql

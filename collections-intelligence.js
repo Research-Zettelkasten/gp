@@ -186,8 +186,9 @@ function assess(c,index,today){
  const verified=!!(qbo&&!qbo.fallback&&kind(qbo.import)==='invoice_verification'&&(qbo.balance_present??qbo.raw?.balance_present)===true&&Number(qbo.open_balance)===0&&(!c.invoice_date||qbo.import.report_as_of>=c.invoice_date)&&(!gq?.import||qbo.import.report_as_of>=gq.import.report_as_of)&&(!ms||Number(ms.open_balance)<=0||rank(qbo.import)>=rank(ms.import)));
  const clearedImport=index?.byImport.get(c.cleared_import_id);
  const qualifiesAfterPayment=!c.confirmed_payment_as_of||(qbo?.import&&kind(qbo.import)==='invoice_verification'&&qbo.import.report_as_of>[c.confirmed_payment_as_of,c.cleared_report_as_of||''].sort().at(-1));
- const reappeared=!!(qualifiesAfterPayment&&c.cleared_at&&qbo&&Number(qbo.open_balance)>0&&qbo.import&&(clearedImport?rank(qbo.import)>rank(clearedImport):qbo.import.report_as_of>=(c.cleared_report_as_of||String(c.cleared_at).slice(0,10))&&qbo.import.completed_at>c.cleared_at));
- let category=c.legacy_unmatched?'unmatched':reappeared?'reappeared':c.status==='reconciled'?'archived':verified?'verified':missing?'missing':qbo&&Number(qbo.open_balance)>0?'open':qbo&&Number(qbo.open_balance)<0?'credit':'unverified';
+ const manualClear=c.status==='reconciled'&&!!c.manual_clear_reason;
+ const reappeared=!!(!manualClear&&qualifiesAfterPayment&&c.cleared_at&&qbo&&Number(qbo.open_balance)>0&&qbo.import&&(clearedImport?rank(qbo.import)>rank(clearedImport):qbo.import.report_as_of>=(c.cleared_report_as_of||String(c.cleared_at).slice(0,10))&&qbo.import.completed_at>c.cleared_at));
+ let category=manualClear?'archived':c.legacy_unmatched?'unmatched':reappeared?'reappeared':c.status==='reconciled'?'archived':verified?'verified':missing?'missing':qbo&&Number(qbo.open_balance)>0?'open':qbo&&Number(qbo.open_balance)<0?'credit':'unverified';
  const labels={unmatched:'Match customer',reappeared:'Balance reappeared',archived:'Archived',verified:'Verified zero balance',missing:'Missing from QBO · verify',open:'Open in QBO',credit:'Credit / adjustment review',unverified:'Needs invoice evidence'};
  const balances=[ms,qbo,gq].filter(Boolean).map(r=>Number(r.open_balance)).filter(Number.isFinite);
  const invoiceDay=c.invoice_date&&date(c.invoice_date),age=invoiceDay&&today?Math.max(0,Math.floor((Date.parse(today)-Date.parse(invoiceDay))/86400000)):null;
@@ -207,7 +208,8 @@ function assess(c,index,today){
  const eligible=current&&category==='open'&&['open','promise','contacted'].includes(c.status)&&!holds.length;
  const callAmount=eligible?Number(qbo.open_balance):0;
  const overdue=overdueDays(qbo?.import?.report_as_of,qbo?.due_date,qbo?.open_balance,qbo?.days_past_due??(qbo?.fallback?c.qbo_days_past_due:null));
- return{callAmount,overdue,holds,credit,insurance,category,label:labels[category],qbo,mainstreet:ms,glassquest:gq,missing,verified,reappeared,age,reportAge,amount:Math.max(0,...balances),sources:[ms&&'mainstreet',qbo&&'qbo',gq&&'glassquest'].filter(Boolean),lastReport:latest?.report_as_of||null};
+ const clearanceConflicts=manualClear?[ms,qbo].filter(r=>r&&Number(r.open_balance)>0&&!r.fallback&&r.import?.report_as_of&&(r.balance_present??r.raw?.balance_present)===true&&!(r===qbo&&missing)):[];
+ return{callAmount,overdue,holds,credit,insurance,clearanceConflicts,category,label:manualClear?'Cleared · '+c.manual_clear_reason:labels[category],qbo,mainstreet:ms,glassquest:gq,missing,verified,reappeared,age,reportAge,amount:Math.max(0,...balances),sources:[ms&&'mainstreet',qbo&&'qbo',gq&&'glassquest'].filter(Boolean),lastReport:latest?.report_as_of||null};
 }
 function filterCase(c,a,f,today,userId){
  if(c.legacy_linked_to)return false;

@@ -119,3 +119,14 @@ test('grouped QBO export retains blank amounts, finance-charge references and sp
  const explicit={kind:'payment',customer:base.customer,day:base.day,invoice:'113444',applied:50,reference:base.reference,amount:50};
  const ambiguous=P.compareReceipts([results[0],results[0]],[explicit]);assert.match(ambiguous[0].receipt,/several Mainstreet/);
 });
+
+test('manual queue clearances retain accounting conflicts for review without reopening outreach',()=>{
+ const src=imp('recent','2026-12-11','invoice_verification');
+ for(const reason of ['paid','deleted','voided']){
+  const invoice={...c,manual_clear_reason:reason,status:'reconciled',cleared_at:'2026-12-10T16:00:00Z',cleared_report_as_of:'2026-12-10'};
+  const result=I.assess(invoice,I.evidenceIndex([src],[row('recent',50)]),'2026-12-11');
+  assert.equal(result.reappeared,false);assert.equal(result.callAmount,0);assert.equal(result.label,'Cleared · '+reason);
+  assert.equal(result.clearanceConflicts.length,1);assert.equal(I.filterCase(invoice,result,{status:'active'}),false);
+  assert.equal(I.filterCase(invoice,result,{status:'reconciled'}),true);
+ }
+});

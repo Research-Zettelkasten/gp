@@ -173,6 +173,11 @@ function invoiceTable(cases){
 }
 function renderReconciliation(){const matched=state.cases.filter(c=>!c.legacy_linked_to&&assessment(c).mainstreet&&assessment(c).qbo);
  $('creditHolds').innerHTML=[...state.index.holds.values()].filter(a=>a.invoices>0).sort((a,b)=>b.invoices-a.invoices).map(creditDetail).join('')||'<p>No customers with open invoices meet the credit-review condition in the saved QBO aging.</p>';
+ const cleared=state.cases.filter(c=>assessment(c).clearanceConflicts?.length);
+ $('manualClearReview').innerHTML=cleared.map(c=>{
+  const sources=assessment(c).clearanceConflicts.map(r=>sourceName(r.source)+' shows '+dollars(r.open_balance)+' on '+formatDate(r.import.report_as_of)+(r.import.report_as_of>c.cleared_report_as_of?' (newer than clearance)':' (at or before clearance)'));
+  return `<div class="col-flag"><strong>${safe(c.customer_name)} · ${safe(c.invoice_number||'Unnumbered')}</strong><p>Cleared as ${safe(c.manual_clear_reason)} · ${safe(sources.join(' · '))}</p><button type="button" class="col-open-case" data-case-id="${safe(c.id)}">Review invoice</button></div>`;
+ }).join('')||'<p>No manually cleared invoices have a conflicting open source balance.</p>';
  const mismatch=matched.filter(c=>Math.abs(exceptionDiff(c))>0.01).sort((a,b)=>Math.abs(exceptionDiff(b))-Math.abs(exceptionDiff(a)));
  const only=state.cases.filter(c=>!c.legacy_linked_to&&assessment(c).sources.length===1);const stale=state.cases.filter(c=>!c.legacy_linked_to&&sourceCoverage(c).length);
  $('reconSummary').innerHTML=`<div class="col-mini-stat">Matched invoice/account pairs<b>${matched.length.toLocaleString()}</b></div><div class="col-mini-stat">Balance differences<b>${mismatch.length.toLocaleString()}</b></div><div class="col-mini-stat">Present in only one export<b>${only.length.toLocaleString()}</b></div><div class="col-mini-stat">Negative QBO transaction balances<b>${state.credits.length.toLocaleString()}</b></div><div class="col-mini-stat">Missing from newest snapshot<b>${stale.length.toLocaleString()}</b></div>`;
@@ -343,6 +348,9 @@ function renderCaseIntelligence(c){
  }
  if(c.customer_id)$('caseIntelligence').innerHTML+=`<p><a class="col-customer-profile-link" href="customers.html?customer=${encodeURIComponent(c.customer_id)}">Open customer profile &amp; unified notes</a></p>`;
  $('legacyLinkForm').classList.toggle('hidden',!(c.legacy_unmatched&&!c.legacy_linked_to&&state.profile?.perm_admin));
+ $('manualClearForm').reset();
+ $('manualClearForm').classList.toggle('hidden',c.status==='reconciled'||!!c.legacy_linked_to);
+ updateManualInsurance();
  $('clearVerifiedForm').classList.toggle('hidden',a.category!=='verified');$('clearVerifiedNote').value='';
  const insuranceFields=$('insuranceClearanceFields');
  insuranceFields.disabled=!a.insurance;insuranceFields.classList.toggle('hidden',!a.insurance);
@@ -350,6 +358,23 @@ function renderCaseIntelligence(c){
  $('legacyCustomer').value='';$('legacyLinkNote').value='';
  const candidates=state.cases.filter(t=>t.id!==c.id&&!t.legacy_unmatched&&!t.legacy_linked_to&&!t.glassquest_import_id).sort((a,b)=>Number(C.num(b.invoice_number)===C.num(c.invoice_number))-Number(C.num(a.invoice_number)===C.num(c.invoice_number))||a.customer_name.localeCompare(b.customer_name));
  $('legacyTarget').innerHTML='<option value="">Create a case for a verified customer below</option>'+candidates.map(t=>`<option value="${safe(t.id)}">${C.num(t.invoice_number)===C.num(c.invoice_number)?'Possible number match · ':''}${safe(t.customer_name)} · ${safe(t.invoice_number||'No invoice')}</option>`).join('');
+}
+function updateManualInsurance(){
+ const fields=$('manualInsuranceFields'),needed=state.currentCase&&assessment(state.currentCase).insurance&&$('manualClearReason').value==='paid';
+ fields.disabled=!needed;fields.classList.toggle('hidden',!needed);
+}
+async function clearFromQueue(e){
+ e.preventDefault();
+ if(state.busy||!state.currentCase)return;
+ const c=state.currentCase,reason=$('manualClearReason').value,button=e.submitter;
+ state.busy=true;button.disabled=true;
+ try{
+  const args={p_case_id:c.id,p_reason:reason,p_note:$('manualClearNote').value.trim()};
+  if(!$('manualInsuranceFields').disabled){args.p_remittance=$('manualRemittance').value.trim();args.p_qbo_reference=$('manualPosting').value.trim();}
+  const {error}=await supabaseClient.rpc('gp_clear_collection_from_queue',args);
+  if(error)throw error;
+  closeCase();await loadAll();message(`Invoice ${c.invoice_number||''} cleared as ${reason}. Find it under Archived / reconciled.`);
+ }catch(err){message(err.message||'Could not clear invoice.',true);}finally{state.busy=false;button.disabled=false;}
 }
 async function saveVerified(e){e.preventDefault();if(!state.currentCase||state.busy)return;state.busy=true;const button=e.submitter;button.disabled=true;try{const insurance=assessment(state.currentCase).insurance;
  const args={p_case_id:state.currentCase.id,p_note:$('clearVerifiedNote').value};
@@ -385,6 +410,8 @@ function bindIntelligence(){
  $('reconcileVerifiedBtn').addEventListener('click',async()=>{if(state.busy)return;state.busy=true;$('reconcileVerifiedBtn').disabled=true;try{const {data,error}=await supabaseClient.rpc('gp_collections_reconcile_now',{});if(error)throw error;await loadAll();message(`Reconciliation complete: ${data.archived} archived · ${data.reopened} reopened · ${data.review} require review.`);}catch(e){message(e.code==='PGRST202'?'Install the automatic Collections SQL update first.':e.message,true);}finally{state.busy=false;$('reconcileVerifiedBtn').disabled=false;}});
 
  $('uploadGlassquest').addEventListener('change',e=>uploadCsv('glassquest',e.target.files[0]));$('importPreview').addEventListener('submit',saveSnapshot);$('cancelImport').addEventListener('click',()=>{state.pendingImport=null;$('importPreview').classList.add('hidden');message('Import preview cancelled.');});
+ $('manualClearForm').addEventListener('submit',clearFromQueue);
+ $('manualClearReason').addEventListener('change',updateManualInsurance);
  $('clearVerifiedForm').addEventListener('submit',saveVerified);$('legacyLinkForm').addEventListener('submit',linkLegacy);
  $('resetFilters').addEventListener('click',()=>{['queueSearch','queueMin','queueMax'].forEach(id=>$(id).value='');['queueOverdue','queueWork','queueAging','queueIdentity','queueSource','queueEvidence','queuePriority','queueAge','queueFollowup','queueAssignee'].forEach(id=>$(id).value='all');$('queueStatus').value='active';$('queueSort').value='priority';state.shown=100;renderQueue();});
  ['notesSearch','notesCustomer','notesType','notesAuthor','notesCategory','notesFrom','notesTo'].forEach(id=>$(id).addEventListener(/Search|Customer/.test(id)?'input':'change',()=>{state.notesShown=100;renderRegistry();}));$('moreNotes').addEventListener('click',()=>{state.notesShown+=100;renderRegistry();});

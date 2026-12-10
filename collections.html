@@ -8,9 +8,9 @@
   <title>GLASSPRO | Collections & Reconciliation</title>
   <script src="portal-utils.js?v=20261123f"></script>
   <script src="collections-core.js"></script>
-  <script src="collections-intelligence.js?v=20261210followup"></script>
-  <script src="collections-payments.js?v=20261210followup"></script>
-  <script src="collections-upload-review.js?v=20261210followup"></script>
+  <script src="collections-intelligence.js?v=20261210clearqueue"></script>
+  <script src="collections-payments.js?v=20261210clearqueue"></script>
+  <script src="collections-upload-review.js?v=20261210clearqueue"></script>
   <script src="collections-files.js?v=20261118"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <link rel="stylesheet" href="glasspro-theme.css?v=20261112" />
@@ -77,7 +77,7 @@
       <div id="queueList" class="col-customer-list"><p class="col-empty">Sign in to load your queue.</p></div><button type="button" class="gp-col-button gp-col-button-quiet col-show-more hidden" id="showMore">Show more customers</button>
     </section>
     <section class="col-section hidden" data-pane="reconcile"><div class="col-section-title"><div><h3>Cross-system exceptions</h3><p>Prioritize balance differences, one-source invoices, and negative credit balances. These are review flags—not proof that a system is wrong.</p></div></div>
-      <div class="col-recon-summary" id="reconSummary"></div><div class="col-panel"><h4>Automatic reconciliation</h4><p class="col-secondary">Verified zero-balance invoices are archived on import. These records need further review; original notes and balances remain available.</p><div id="automaticReview"></div></div><div class="col-panel"><h4>Review credits before contact</h4><p>Expand a customer to see the invoices, payments, credits and adjustments in their QBO aging.</p><div id="creditHolds"></div></div><div id="reconcilePayments"></div><div class="col-panel"><h4>Balances requiring review</h4><div class="col-table-wrap"><table><thead><tr><th>Customer / invoice</th><th>Mainstreet</th><th>QBO</th><th>Difference</th><th>Next step</th></tr></thead><tbody id="mismatchTable"></tbody></table></div></div>
+      <div class="col-recon-summary" id="reconSummary"></div><div class="col-panel"><h4>Automatic reconciliation</h4><p class="col-secondary">Verified zero-balance invoices are archived on import. These records need further review; original notes and balances remain available.</p><div id="automaticReview"></div></div><div class="col-panel"><h4>Cleared invoices with an open source balance</h4><div id="manualClearReview"></div></div><div class="col-panel"><h4>Review credits before contact</h4><p>Expand a customer to see the invoices, payments, credits and adjustments in their QBO aging.</p><div id="creditHolds"></div></div><div id="reconcilePayments"></div><div class="col-panel"><h4>Balances requiring review</h4><div class="col-table-wrap"><table><thead><tr><th>Customer / invoice</th><th>Mainstreet</th><th>QBO</th><th>Difference</th><th>Next step</th></tr></thead><tbody id="mismatchTable"></tbody></table></div></div>
       <div class="col-panel"><h4>Invoices present in only one source</h4><p class="col-secondary">Review mismatched report dates, partially paid invoices, or different customer naming before assuming one system is wrong.</p><div class="col-table-wrap"><table><thead><tr><th>Customer / invoice</th><th>Present in</th><th>Balance</th><th>Next step</th></tr></thead><tbody id="onlySourceTable"></tbody></table></div></div>
       <div class="col-panel"><h4>Possible invoice-number matches with different customer names</h4><p class="col-secondary">These records are intentionally NOT merged. Only reconcile after checking the invoice and customer identity manually.</p><div class="col-table-wrap"><table><thead><tr><th>Invoice</th><th>Mainstreet customer</th><th>QBO customer</th><th>Review</th></tr></thead><tbody id="possibleMatchesTable"></tbody></table></div></div>
       <div class="col-panel"><h4>Negative QBO balances: payments, credit memos and adjustments</h4><p class="col-secondary">A negative open balance may be an unapplied credit or valid accounting entry. Verify how it is applied before contacting customers or correcting records.</p><div class="col-table-wrap"><table><thead><tr><th>Customer</th><th>Transaction</th><th>Reference</th><th>Open credit</th></tr></thead><tbody id="creditsTable"></tbody></table></div></div>
@@ -111,7 +111,16 @@
   <div id="caseOverlay" class="col-overlay hidden" role="presentation">
     <section class="col-case-dialog" role="dialog" aria-modal="true" aria-labelledby="caseTitle">
       <div class="col-dialog-head"><div><span class="col-kicker">COLLECTION RECORD</span><h3 id="caseTitle">Customer</h3><p id="caseSubtitle"></p></div><button type="button" id="closeCase" class="col-close" aria-label="Close case">×</button></div>
-      <div class="col-dialog-body"><div id="caseMessage" class="col-message" role="alert"></div><div class="col-panel" id="caseIntelligence"></div><div id="caseReportLinks"></div><div class="col-case-facts" id="caseFacts"></div>
+      <div class="col-dialog-body"><div id="caseMessage" class="col-message" role="alert"></div><div class="col-panel" id="caseIntelligence"></div><form id="manualClearForm" class="col-panel hidden">
+          <h4>Clear from queue</h4>
+          <div class="col-form-grid"><label><span id="manualClearReasonLabel">Reason</span><select id="manualClearReason" aria-labelledby="manualClearReasonLabel" required><option value="">Choose a reason</option><option value="paid">Paid</option><option value="deleted">Deleted</option><option value="voided">Voided</option></select></label>
+          <label>Note or reference (optional)<input id="manualClearNote" maxlength="2000"></label></div>
+          <fieldset class="hidden" id="manualInsuranceFields" disabled><legend>Verified insurance payment</legend>
+            <label>Insurer remittance or EFT reference<input id="manualRemittance" required maxlength="200"></label>
+            <label>Matching QBO posting reference<input id="manualPosting" required maxlength="200"></label></fieldset>
+          <p class="col-secondary">Archives this invoice in GLASSPRO. Accounting corrections stay in their source system.</p>
+          <button type="submit" class="gp-col-button gp-col-button-primary">Clear from queue</button>
+        </form><div id="caseReportLinks"></div><div class="col-case-facts" id="caseFacts"></div>
         <form id="legacyLinkForm" class="hidden"><h4>Match this GlassQuest invoice</h4><p class="col-secondary">Check the invoice/customer in your source system. A matching number is a suggestion only. This saves an audited link and retains the original record.</p><label>Existing customer invoice<select id="legacyTarget"><option value="">Create a case for a verified customer below</option></select></label><label>Verified customer name (when creating a case)<input id="legacyCustomer" maxlength="250"></label><label>How was identity verified?<textarea id="legacyLinkNote" maxlength="8000" required rows="3"></textarea></label><button type="submit" class="gp-col-button gp-col-button-primary">Save verified customer link</button></form>
         <form id="clearVerifiedForm" class="hidden"><h4>Clear this verified item</h4><p class="col-secondary">The newest invoice evidence shows zero remaining QBO balance. Clearing archives the case and preserves all notes and source records. Confirm whether this was a payment, credit or write-off in your note.</p><fieldset id="insuranceClearanceFields" class="hidden" disabled><legend>Verify insurance payment</legend><label>Insurer remittance or EFT reference<input id="insurerRemittance" required maxlength="200"></label><label>Matching QBO payment or posting reference<input id="insurerQboPosting" required maxlength="200"></label></fieldset><label>Verification / resolution note<textarea id="clearVerifiedNote" required minlength="4" maxlength="8000" rows="3"></textarea></label><button type="submit" class="gp-col-button gp-col-button-primary">Archive verified settlement</button></form>
         <div class="col-panel col-source-evidence"><div class="col-evidence-head"><div><h4>Source evidence · full imported detail</h4><p class="col-secondary">Mainstreet, QBO and GlassQuest snapshot fields, invoice references, aging, payments and credits. Read-only; the original exports are authoritative.</p></div><button type="button" class="gp-col-button gp-col-button-quiet" id="exportCaseEvidence">Export evidence CSV</button></div><div id="caseSourceEvidence" class="col-evidence-body">Opening accounting records…</div></div>
@@ -136,7 +145,7 @@
       </div>
     </section>
   </div>
-  <script src="collections.js?v=20261210followup"></script>
+  <script src="collections.js?v=20261210clearqueue"></script>
   <script src="gp-pin.js?v=20261112"></script>
 </body>
 </html>
