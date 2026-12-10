@@ -68,3 +68,65 @@ test('payment details respect invoice allocations, unapplied amounts, dates, ide
  assert.equal(P.compare(p,[i,v],[{...evidence,import_id:'v',open_balance:0}])[0].flag,'zero');
  assert.equal(P.compare(p,[i],[{...evidence,balance_present:false}])[0].balance,null);
 });
+
+test('calculate overdue days on report date and preserve unknown dates',()=>{
+ assert.equal(I.overdueDays('2026-12-10','2026-09-10',200),91);
+ assert.equal(I.overdueDays('2026-12-10','2026-12-15',200),0);
+ assert.equal(I.overdueDays('2026-12-10','2026-09-10',0),0);
+ assert.equal(I.overdueDays(null,null,200,'13'),13);
+ assert.equal(I.overdueDays(null,null,200,''),null);
+});
+test('dated collection amount respects account credits, EDI, full snapshot omissions and newer conflicts',()=>{
+ const q=imp('q','2026-12-10'),m=imp('m','2026-12-01','open_invoices','unknown','mainstreet');
+ const inv={...row('q',75),customer_name:'ONE INC',invoice_number:'100',transaction_date:c.invoice_date};
+ const ms={...inv,source:'mainstreet',import_id:'m',open_balance:150};
+ const cr={...inv,transaction_type:'credit memo',case_key:null,open_balance:-80};
+ const check=(rows,reports=[q,m])=>I.assess(c,I.evidenceIndex(reports,rows),q.report_as_of);
+ assert.equal(check([inv,ms]).callAmount,75);
+ assert.equal(check([inv,ms,{...cr,customer_name:'ONE LLC'}]).callAmount,75);
+ const held=check([inv,ms,cr]);assert.equal(held.callAmount,0);assert.equal(held.credit.net,-500);assert.equal(held.credit.rows.length,2);
+ assert.equal(check([inv,{...ms,edi_status:'Paid'}]).insurance,true);
+ assert.equal(check([inv,{...ms,edi_status:'Paid'}]).callAmount,0);
+ assert.equal(check([inv,ms],[q,{...m,report_as_of:q.report_as_of}]).callAmount,0);
+ assert.equal(check([inv,ms],[q,m,imp('later','2026-12-11')]).callAmount,0);
+ assert.equal(check([ms]).callAmount,0);
+ assert.equal(check([{...inv,raw:{balance_present:false}}]).callAmount,0);
+});
+test('report evidence separates a reduced balance and a specifically linked QBO payment',()=>{
+ const P=require('../collections-payments');
+ const report=[['Invoices and Received Payments'],['Customer full name','Date','Transaction type','Num','Amount','Applied to invoice','Amount applied'],['Example Customer','12/09/2026','Payment','000001','100','100','50']];
+ const receipts=P.parseQbo(report);
+ const payment={customer:'Example Customer',kind:'invoice',invoice:'100',invoiceDay:c.invoice_date,amount:50,reference:'000001',method:'CHECK',day:'2026-12-09'};
+ const q=imp('q','2026-12-10'),invoice={...row('q',50),customer_name:payment.customer,invoice_number:'100',transaction_date:c.invoice_date,original_amount:100};
+ const [f]=P.compare([payment],[q],[invoice]);assert.equal(f.flag,'partial');assert.equal(f.original,100);
+ assert.equal(P.compareReceipts([f],receipts)[0].receipt,'Matching invoice application in QBO');
+ assert.match(P.compareReceipts([f],[{...receipts[0],invoice:''}])[0].receipt,/Possible/);
+ assert.match(P.compareReceipts([f],[{...receipts[0],customer:'Someone else'}])[0].receipt,/No matching/);
+ assert.ok(P.receiptTitle(report));assert.throws(()=>I.parseReport('qbo',report));
+});
+test('grouped QBO export retains blank amounts, finance-charge references and split checks as review evidence',()=>{
+ const P=require('../collections-payments'),r=P.parseQbo([
+  ['Invoices and Received Payments'],['January 1-December 10, 2026'],['','Date','Transaction type','Memo/Description','Transaction number','Amount'],
+  ['Example Customer'],['','12/02/2026','Payment','','',''],['','12/05/2026','Payment','','123 001234','90'],
+  ['','10/01/2026','Invoice','','INV0113444','50'],['','10/20/2026','Invoice','Finance charge for Invoice 113444','8','2']
+ ]);
+ assert.equal(r.length,4);assert.equal(r[0].amount,null);assert.equal(r[0].reportPeriod,'January 1-December 10, 2026');
+ const base={customer:'Example Customer',day:'2026-12-04',master:'m1',masterAmount:90,kind:'invoice',reference:'001234',invoiceDay:'2026-10-01'};
+ const results=P.compareReceipts([{...base,invoice:'113444',amount:50},{...base,invoice:'113445',amount:40}],r);
+ for(const x of results){assert.match(x.receipt,/Possible/);assert.match(x.receiptDetail,/master check total/);}
+ assert.match(results[0].receiptDetail,/finance-charge memo/);assert.match(results[0].receiptDetail,/invoice date/);
+ assert.doesNotMatch(results[1].receiptDetail,/finance-charge/);
+ const explicit={kind:'payment',customer:base.customer,day:base.day,invoice:'113444',applied:50,reference:base.reference,amount:50};
+ const ambiguous=P.compareReceipts([results[0],results[0]],[explicit]);assert.match(ambiguous[0].receipt,/several Mainstreet/);
+});
+
+test('manual queue clearances retain accounting conflicts for review without reopening outreach',()=>{
+ const src=imp('recent','2026-12-11','invoice_verification');
+ for(const reason of ['paid','deleted','voided']){
+  const invoice={...c,manual_clear_reason:reason,status:'reconciled',cleared_at:'2026-12-10T16:00:00Z',cleared_report_as_of:'2026-12-10'};
+  const result=I.assess(invoice,I.evidenceIndex([src],[row('recent',50)]),'2026-12-11');
+  assert.equal(result.reappeared,false);assert.equal(result.callAmount,0);assert.equal(result.label,'Cleared · '+reason);
+  assert.equal(result.clearanceConflicts.length,1);assert.equal(I.filterCase(invoice,result,{status:'active'}),false);
+  assert.equal(I.filterCase(invoice,result,{status:'reconciled'}),true);
+ }
+});
