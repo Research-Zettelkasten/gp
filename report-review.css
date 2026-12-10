@@ -6,3 +6,7 @@
 .rr-scroll{overflow-x:auto}.gp-report-review table{width:100%;border-collapse:collapse;text-align:left;font-size:.88rem}.gp-report-review th,.gp-report-review td{padding:.55rem .65rem;border-bottom:1px solid #8996a64d;vertical-align:top}.gp-report-review td button{white-space:nowrap}.rr-detail{margin-top:1rem;border-top:2px solid #8996a64d;padding-top:.8rem}
 .rr-detail dl{display:grid;grid-template-columns:minmax(9rem,1fr) 2fr;gap:.35rem 1rem;margin:1rem 0}.rr-detail dt{font-weight:650}.rr-detail dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}.rr-detail form{display:grid;gap:.65rem;max-width:42rem}.rr-detail form button{justify-self:start}.rr-detail li{margin:.4rem 0}.rr-detail ol,.rr-detail ul{padding-inline-start:1.3rem}
 @media(max-width:620px){.rr-filters label{flex:1 1 9rem}.rr-detail dl{display:block}.rr-detail dd{margin:0 0 .75rem}.gp-report-review th,.gp-report-review td{padding:.4rem}.rr-scroll table{min-width:550px}}
+.rr-guide{margin:.75rem 0 1rem;padding:1rem;border:1px solid #8799a860;border-radius:.65rem}
+.rr-choices,.rr-actions{display:flex;flex-wrap:wrap;gap:.5rem}.rr-choices button,.rr-actions button{min-height:44px}
+.rr-guide form{margin-top:.7rem}.rr-guide h4{margin-top:0}.rr-guide h4:focus{outline:none}
+.rr-guide>button{margin-top:.55rem}.rr-detail details>summary{cursor:pointer;padding:.45rem 0;font-weight:650}

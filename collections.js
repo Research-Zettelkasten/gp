@@ -18,7 +18,12 @@ const formatDate = d => d ? new Date(`${String(d).slice(0,10)}T12:00:00`).toLoca
 const relative = d => d ? new Date(d).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '—';
 const activeStatuses = new Set(['open','contacted','promise','disputed']);
 const readableStatus = s => ({open:'Open',contacted:'Contacted',promise:'Promise to pay',disputed:'Disputed',resolved_pending:'Accounting follow-up',reconciled:'Reconciled'})[s]||s;
-const state={profile:null, authId:null, cases:[],imports:[],credits:[],staff:[],todayActions:[],todayAccountNotes:[],currentCase:null,currentEvidence:[],historicalEvidence:[],currentActivities:[],currentAccountNotes:[],index:null,assessment:new Map(),registry:[],notesShown:100,pendingImport:null,reconciliationRuns:[],shown:100,tab:'queue',busy:false,day:null,channel:null};
+const state={accountReviews:new Map(),profile:null, authId:null, cases:[],imports:[],credits:[],staff:[],todayActions:[],todayAccountNotes:[],currentCase:null,currentEvidence:[],historicalEvidence:[],currentActivities:[],currentAccountNotes:[],index:null,assessment:new Map(),registry:[],notesShown:100,pendingImport:null,reconciliationRuns:[],shown:100,tab:'queue',busy:false,day:null,channel:null};
+const accountKey=window.GPAccountReview.key;
+const accountReview=window.GPAccountReview.create({state,db:()=>supabaseClient,refresh:loadAll,notify:message,
+ onSaved:c=>{if(state.currentCase&&accountKey(c)===accountKey(state.currentCase))closeCase();},
+ openInvoice:c=>{if(state.currentCase)closeCase();renderCase(c);},currency:dollars,date:relative,
+ staffName:id=>state.staff.find(x=>x.auth_user_id===id)?.employee_name||'Staff member'});
 function message(text,isError=false){const el=$('colMessage');el.textContent=text||'';el.classList.toggle('error',!!isError);const dialog=$('caseMessage');if(dialog&&state.currentCase){dialog.textContent=text||'';dialog.classList.toggle('error',!!isError);}}
 function setLoading(text){$('syncStatus').textContent=text;}
 function exceptionDiff(c){const a=assessment(c);return a.mainstreet&&a.qbo?+(Number(a.mainstreet.open_balance)-Number(a.qbo.open_balance)).toFixed(2):null;}
@@ -37,6 +42,7 @@ function casesSorted(cases){const order={Critical:0,High:1,Medium:2,Standard:3};
 function caseById(id){return state.cases.find(c=>c.id===id);}
 function reportReview() {
  return window.GPReportReview.mount($('collectionReportReview'),supabaseClient,false,{
+  accountFor:id=>accountKey(caseById(id)),openAccount:id=>accountReview.open(caseById(id)),
   onSettlement:loadAll,quotes:state.profile?.perm_admin||state.profile?.perm_quotes,
   caseFor(r){
    if(!r.doc||r.section==='jobs'||r.section==='applications')return null;
@@ -47,7 +53,7 @@ function reportReview() {
   }
  });
 }
-function applyTab(name, reportDoc){state.tab=name;
+function applyTab(name, reportDoc){state.tab=name;accountReview.render();
  if(name==='reports' && state.profile) {
   if(reportDoc) reportReview().searchDoc(reportDoc);
   else reportReview().load();
@@ -86,20 +92,26 @@ function queueLiveRefresh(){
 async function readCollections(){
  setLoading('Reading report evidence…');
  const importsRead=fetchAll(supabaseClient.from('collection_imports').select('*').order('created_at',{ascending:false}).order('id'),500,30000);
- const [cases,imports,identities,evidence,runs]=await Promise.all([
+ const [cases,imports,identities,evidence,runs,accountRows]=await Promise.all([
   fetchAll(supabaseClient.from('collection_cases').select('*').order('created_at',{ascending:false}).order('id'),500,30000),
   importsRead,
   fetchAll(supabaseClient.from('gp_quest_invoice_identity').select('*').order('legacy_id'),500,30000),
   importsRead.then(readQueueEvidence),
-  supabaseClient.from('gp_collection_reconciliation_runs').select('review_details').order('created_at',{ascending:false}).limit(10)
+  supabaseClient.from('gp_collection_reconciliation_runs').select('review_details').order('created_at',{ascending:false}).limit(10),
+  fetchAll(supabaseClient.from('gp_collection_account_review_state').select('*').order('account_key'),500,30000)
  ]);
  if(runs.error&&!['42P01','PGRST205'].includes(runs.error.code))throw runs.error;
  const chosen=I.selectedImports(imports);
  const byCase=new Map(identities.map(row=>[row.legacy_linked_to||row.legacy_id,row]));
  for(const c of cases)c.invoice_identity=byCase.get(c.id);
+ state.accountReviews=new Map(accountRows.map(r=>[r.account_key,r]));
  state.cases=cases;state.imports=I.newest(imports).concat(imports.filter(i=>i.status!=='complete'));state.index=I.evidenceIndex(imports,evidence);
  const today=localDay();
- state.assessment=new Map(cases.map(c=>[c.id,I.assess(c,state.index,today)]));
+ state.assessment=new Map(cases.map(c=>{
+  const a=I.assess(c,state.index,today);
+  if(state.accountReviews.get(accountKey(c))?.in_review){a.holds.unshift('Handled in account review');a.callAmount=0;}
+  return [c.id,a];
+ }));
  const latestQbo=chosen.find(i=>i.source==='qbo'&&I.kind(i)==='open_invoices')||chosen.find(i=>i.source==='qbo'&&I.kind(i)==='legacy');
  const aging=chosen.find(i=>i.source==='qbo'&&I.kind(i)==='open_invoices');
  const agingRows=aging?evidence.filter(r=>r.import_id===aging.id):[];
@@ -115,7 +127,7 @@ async function readCollections(){
  $('queueAging').disabled=!aging;if(!aging)$('queueAging').value='all';
  state.credits=evidence.filter(r=>r.import_id===latestQbo?.id&&Number(r.open_balance)<0);
  state.reconciliationRuns=runs.data||[];
- renderMetrics();renderFreshness();renderLegacyProgress();
+ accountReview.render();renderMetrics();renderFreshness();renderLegacyProgress();
  if(state.tab==='queue')renderQueue();
  if(state.tab==='reconcile'){renderReconciliation();renderAutomaticReview();UploadReview.reconcile();}
  if(state.tab==='imports')renderImportHistory();
@@ -135,7 +147,7 @@ function renderMetrics(){const today=localDay();const active=state.cases.filter(
  $('metricFollowups').textContent=state.cases.filter(c=>activeStatuses.has(c.status)&&c.next_follow_up&&c.next_follow_up<=today).length.toLocaleString();
  $('metricPending').textContent=state.cases.filter(c=>pendingSystems(c).length>0).length.toLocaleString();}
 function queueFilters(){return{work:$('queueWork').value,overdue:$('queueOverdue').value,search:$('queueSearch').value,identity:$('queueIdentity').value,source:$('queueSource').value,status:$('queueStatus').value,evidence:$('queueEvidence').value,age:$('queueAge').value,followup:$('queueFollowup').value,assignee:$('queueAssignee').value,min:$('queueMin').value,max:$('queueMax').value};}
-function filterCases(today=localDay()){const f=queueFilters(),priority=$('queuePriority').value;const aging=$('queueAging').value;return casesSorted(state.cases.filter(c=>(aging==='all'||(aging==='inside')===state.aging?.invoices.has(c.case_key))&&I.filterCase(c,assessment(c),f,today,state.authId)&&(priority==='all'||casePriority(c)===priority)));}
+function filterCases(today=localDay()){const f=queueFilters(),priority=$('queuePriority').value;const aging=$('queueAging').value;return casesSorted(state.cases.filter(c=>(f.status!=='active'||!state.accountReviews.get(accountKey(c))?.in_review)&&(aging==='all'||(aging==='inside')===state.aging?.invoices.has(c.case_key))&&I.filterCase(c,assessment(c),f,today,state.authId)&&(priority==='all'||casePriority(c)===priority)));}
 const identityLabels={
  matched:'GlassQuest and QBO match',review:'Conflicting or ambiguous identity',quest_only:'Named GlassQuest invoice only',
  qbo_only:'QBO candidate only',unidentified:'No named match'
@@ -150,7 +162,7 @@ function identitySummary(c){
   proof.qbo_customer&&'QuickBooks: '+proof.qbo_customer].filter(Boolean).join(' · ');
 }
 function renderQueue(){
- const today=localDay(),records=filterCases(today),groups=new Map();for(const c of records){const name=queueCustomer(c);const customer=String(name||'').trim().toUpperCase();if(!groups.has(customer))groups.set(customer,{customer:name,cases:[]});groups.get(customer).cases.push(c);}
+ const today=localDay(),records=filterCases(today),groups=new Map();for(const c of records){const name=queueCustomer(c);const customer=accountKey(c)||'legacy:'+String(name||'').trim().toUpperCase();if(!groups.has(customer))groups.set(customer,{customer:name,cases:[]});groups.get(customer).cases.push(c);}
  const selected=[...groups.values()].slice(0,state.shown);
  $('queueCount').textContent=`${groups.size.toLocaleString()} customers · ${records.length.toLocaleString()} invoices`;
  $('filterSummary').textContent=`Eligible for follow-up · ${dollars(callTotal(records))}. ${records.filter(c=>assessment(c).callAmount===0).length} invoices have no eligible call amount.`;
@@ -162,7 +174,11 @@ function renderQueue(){
  for(const [index,group] of Array.from($('queueList').querySelectorAll('.col-customer')).entries()){
   group.addEventListener('toggle',()=>{
    const target=group.querySelector('.col-invoices');
-   if(group.open&&!target.hasChildNodes())target.innerHTML=invoiceTable(selected[index].cases);
+   if(group.open&&!target.hasChildNodes()){
+    const cases=selected[index].cases;
+    target.innerHTML=invoiceTable(cases);
+    if(accountKey(cases[0])){const button=document.createElement('button');button.className='gp-col-button gp-col-button-quiet';button.textContent='Review whole account';button.onclick=()=>accountReview.open(cases[0]);target.prepend(button);}
+   }
   });
  }
 }
@@ -219,6 +235,7 @@ function renderCase(c){state.returnFocus=document.activeElement;state.currentCas
  $('caseFacts').innerHTML=facts.map(([k,v])=>`<div class="col-case-fact"><small>${safe(k)}</small><b>${safe(v)}</b></div>`).join('');
  const eligibility=assessment(c);
  $('callScript').textContent=eligibility.callAmount>0?`Hello, this is [your name] calling from GLASSPRO regarding invoice ${c.invoice_number||'[invoice reference]'}. Our QBO report shows ${dollars(eligibility.callAmount)} open. Has a payment been sent or is there an issue we can help resolve?`:`Hold customer outreach. ${contactStatus(eligibility)}. Review the invoice evidence before calling.`;
+ if(eligibility.holds.length){const reminder=document.createElement('p');reminder.textContent=eligibility.holds.join(' · ');$('caseIntelligence').append(reminder);}
  if(eligibility.credit)$('caseIntelligence').insertAdjacentHTML('beforeend',creditDetail(eligibility.credit));
  const reportLinks=$('caseReportLinks');reportLinks.replaceChildren();
  if(c.invoice_number) {
@@ -235,6 +252,7 @@ function renderCase(c){state.returnFocus=document.activeElement;state.currentCas
  ['contactChannel','contactOutcome','contactPerson','contactDetail','promiseDate','promiseAmount','paymentReference','caseTags','nextActionText'].forEach(id=>$(id).value='');$('actionType').value='note';$('nextFollowup').value=c.next_follow_up||'';$('needsMainstreet').checked=true;$('needsQbo').checked=true;updateActionUI();
  $('assigneeSelect').innerHTML='<option value="">Unassigned</option>'+state.staff.filter(s=>s.auth_user_id&&s.active).map(s=>`<option value="${safe(s.auth_user_id)}">${safe(s.employee_name)}</option>`).join('');
  $('assigneeSelect').value=c.assigned_to||'';if(!state.profile?.perm_admin){$('assigneeSelect').disabled=true;}else $('assigneeSelect').disabled=false;
+ setCasePath('');
  $('caseOverlay').classList.remove('hidden');document.body.style.overflow='hidden';$('closeCase').focus();$('caseHistory').textContent='Loading activity…';$('caseSourceEvidence').textContent='Loading source evidence…';$('accountNotesHistory').textContent='Loading customer-wide notes…';
  loadCaseHistory(c.id).catch(e=>$('caseHistory').textContent=e.message||'Could not load history.');
  state.currentEvidence=[];$('exportCaseEvidence').disabled=true;
@@ -244,7 +262,8 @@ function renderCase(c){state.returnFocus=document.activeElement;state.currentCas
   state.currentAccountNotes=[];$('accountNotesHistory').textContent='Link the customer account to view and add customer-wide notes.';
  }else loadAccountNotes(c).catch(e=>$('accountNotesHistory').textContent=e.message||'Could not load account notes.');}
 function closeCase(){$('caseOverlay').classList.add('hidden');document.body.style.overflow='';state.currentCase=null;state.returnFocus?.focus();}
-function updateActionUI(){const t=$('actionType').value;$('resolvedFlags').classList.toggle('hidden',t!=='rectified');if(t==='confirm_mainstreet'&&state.currentCase&&!state.currentCase.needs_mainstreet_update)message('This case does not have a Mainstreet correction pending.',true);}
+function updateActionUI(){const t=$('actionType').value;
+ $('actionNext').hidden=!t;$('actionExtras').open=t==='promise'||t==='payment_claim';$('resolvedFlags').classList.toggle('hidden',t!=='rectified');if(t==='confirm_mainstreet'&&state.currentCase&&!state.currentCase.needs_mainstreet_update)message('This case does not have a Mainstreet correction pending.',true);}
 const evidenceLabels={source_row:'Source row',transaction_ref:'Transaction ID',ref1:'Reference 1',ref2:'Reference 2',ref3:'Reference 3',address:'Street address',city:'City',state:'State',zip_code:'Zip code',contact:'Mainstreet contact',phone:'Phone',collection_notes:'Mainstreet collection notes',last_payment:'Last payment',last_purchase:'Last purchase',aging_current:'Current bucket',aging_over_30:'30+ days',aging_over_60:'60+ days',aging_over_90:'90+ days',aging_over_120:'120+ days',edi_status:'EDI status',edi_activity:'EDI activity',store_full_name:'QBO store',report_row:'QBO CSV row',source_customer_heading:'Customer header',transaction_number:'QBO transaction number',past_due_text:'Past due field',original_date:'Original date text',original_due_date:'Original due date text'};
 const field=(key,value)=>`<div class="col-source-field"><span>${safe(evidenceLabels[key]||key.replaceAll('_',' '))}</span>${safe(value)}</div>`;
 function formatActivityDetail(k,v){const labels={channel:'Method',outcome:'Outcome',contact_person:'Spoke with',contact_detail:'Phone/email',promise_date:'Promise due',promise_amount:'Promise $',payment_reference:'Payment reference',next_action:'Next action',tags:'Tags'};return `${labels[k]||k}: ${k==='promise_amount'?dollars(v):v}`;}
@@ -359,6 +378,31 @@ function renderCaseIntelligence(c){
  const candidates=state.cases.filter(t=>t.id!==c.id&&!t.legacy_unmatched&&!t.legacy_linked_to&&!t.glassquest_import_id).sort((a,b)=>Number(C.num(b.invoice_number)===C.num(c.invoice_number))-Number(C.num(a.invoice_number)===C.num(c.invoice_number))||a.customer_name.localeCompare(b.customer_name));
  $('legacyTarget').innerHTML='<option value="">Create a case for a verified customer below</option>'+candidates.map(t=>`<option value="${safe(t.id)}">${C.num(t.invoice_number)===C.num(c.invoice_number)?'Possible number match · ':''}${safe(t.customer_name)} · ${safe(t.invoice_number||'No invoice')}</option>`).join('');
 }
+function setCasePath(path,focus=false){
+ const c=state.currentCase;if(!c)return;
+ if(path==='account'){accountReview.open(c);return;}
+ const archived=c.status==='reconciled',named=!!accountKey(c),a=assessment(c);
+ const titles={clear:'Why are you clearing this invoice?',contact:'What did the customer report?',accounting:'What needs an accounting review?',note:'What would you like to record?',verified:'Document the verified settlement'};
+ $('guideTitle').textContent=titles[path]||'What are you reviewing?';
+ $('guideBack').hidden=!path;$('casePaths').hidden=!!path;
+ const options=$('casePaths').querySelectorAll('[data-path]');
+ for(const b of options)b.hidden=(['clear','contact'].includes(b.dataset.path)&&archived)||(b.dataset.path==='account'&&!named);
+ $('caseAccountReview').hidden=!named;
+ $('manualClearForm').classList.toggle('hidden',path!=='clear'||archived||!!c.legacy_linked_to);
+ $('guideVerified').hidden=path!=='clear'||a.category!=='verified';
+ $('clearVerifiedForm').classList.toggle('hidden',path!=='verified'||a.category!=='verified');
+ $('legacyLinkForm').classList.toggle('hidden',path!=='accounting'||!c.legacy_unmatched||!!c.legacy_linked_to||!state.profile?.perm_admin);
+ const paths={contact:['contacted','no_answer','left_voicemail','statement_sent','payment_claim','promise','promise_broken','wrong_number','disputed'],
+  accounting:['research',...(!archived?['disputed','rectified']:[]),...(c.needs_mainstreet_update&&!c.mainstreet_confirmed_at?['confirm_mainstreet']:[]),...(c.needs_qbo_update&&!c.qbo_confirmed_at?['confirm_qbo']:[])],
+  note:['note',...(archived||c.status==='resolved_pending'?['reopen']:[])]};
+ const choices=paths[path]||[];const action=$('actionType');
+ $('caseActionForm').hidden=!choices.length;
+ for(const o of action.options){o.disabled=!!o.value&&!choices.includes(o.value);o.hidden=o.disabled;}
+ action.value=choices.length===1?choices[0]:'';
+ $('guideActionPrompt').textContent=path==='accounting'?'Accounting action':path==='note'?'Invoice action':'Contact outcome';
+ updateActionUI();
+ if(focus)$('guideTitle').focus();
+}
 function updateManualInsurance(){
  const fields=$('manualInsuranceFields'),needed=state.currentCase&&assessment(state.currentCase).insurance&&$('manualClearReason').value==='paid';
  fields.disabled=!needed;fields.classList.toggle('hidden',!needed);
@@ -410,6 +454,15 @@ function bindIntelligence(){
  $('reconcileVerifiedBtn').addEventListener('click',async()=>{if(state.busy)return;state.busy=true;$('reconcileVerifiedBtn').disabled=true;try{const {data,error}=await supabaseClient.rpc('gp_collections_reconcile_now',{});if(error)throw error;await loadAll();message(`Reconciliation complete: ${data.archived} archived · ${data.reopened} reopened · ${data.review} require review.`);}catch(e){message(e.code==='PGRST202'?'Install the automatic Collections SQL update first.':e.message,true);}finally{state.busy=false;$('reconcileVerifiedBtn').disabled=false;}});
 
  $('uploadGlassquest').addEventListener('change',e=>uploadCsv('glassquest',e.target.files[0]));$('importPreview').addEventListener('submit',saveSnapshot);$('cancelImport').addEventListener('click',()=>{state.pendingImport=null;$('importPreview').classList.add('hidden');message('Import preview cancelled.');});
+ accountReview.bind();
+ $('casePaths').addEventListener('click',e=>{const b=e.target.closest('[data-path]');if(b)setCasePath(b.dataset.path,true);});
+ $('guideBack').onclick=()=>setCasePath('',true);$('guideVerified').onclick=()=>setCasePath('verified',true);
+ $('caseAccountReview').onclick=()=>accountReview.open(state.currentCase);
+ $('queueWithNote').onclick=()=>{
+  const c=state.currentCase;if(!accountKey(c))return;
+  const subject=$('accountNoteSubject').value.trim(),note=$('accountNoteText').value.trim();
+  accountReview.open(c,state.accountReviews.get(accountKey(c))?.in_review?'note':'queue',false,[subject,note].filter(Boolean).join(' — '));
+ };
  $('manualClearForm').addEventListener('submit',clearFromQueue);
  $('manualClearReason').addEventListener('change',updateManualInsurance);
  $('clearVerifiedForm').addEventListener('submit',saveVerified);$('legacyLinkForm').addEventListener('submit',linkLegacy);
@@ -425,7 +478,7 @@ function bind(){document.querySelectorAll('.col-tab').forEach(b=>b.addEventListe
  bindIntelligence();
  $('closeoutDate').addEventListener('change',()=>loadCloseout().catch(showFailure));$('exportCloseout').addEventListener('click',exportCloseout);$('printCloseout').addEventListener('click',()=>window.print());
  document.body.addEventListener('click',e=>{const b=e.target.closest('[data-case-id]');if(b){const c=caseById(b.dataset.caseId);if(c)renderCase(c);}});
- $('closeCase').addEventListener('click',closeCase);$('caseOverlay').addEventListener('click',e=>{if(e.target===$('caseOverlay'))closeCase();});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.currentCase)closeCase();});
+ $('closeCase').addEventListener('click',closeCase);$('caseOverlay').addEventListener('click',e=>{if(e.target===$('caseOverlay'))closeCase();});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.currentCase&&!$('accountDialog').open)closeCase();});
  $('actionType').addEventListener('change',updateActionUI);$('caseActionForm').addEventListener('submit',saveCaseAction);$('claimCase').addEventListener('click',claimCase);
  $('accountNoteForm').addEventListener('submit',saveAccountNote);$('exportCaseHistory').addEventListener('click',exportCaseHistory);$('exportCaseEvidence').addEventListener('click',exportCaseEvidence);
 }
@@ -440,6 +493,7 @@ async function boot(){bind();$('closeoutDate').value=localDay();try{
  if(invoiceSearch){$('queueSearch').value=invoiceSearch;renderQueue();}
  const requestedCase=new URLSearchParams(location.search).get('case');if(requestedCase&&caseById(requestedCase)){const c=caseById(requestedCase);renderCase(caseById(c.legacy_linked_to)||c);}
  if(supabaseClient.channel){state.channel=supabaseClient.channel('gp-collections-live')
+ .on('postgres_changes',{event:'INSERT',schema:'public',table:'gp_collection_account_review_events'},queueLiveRefresh)
  .on('postgres_changes',{event:'*',schema:'public',table:'collection_cases'},queueLiveRefresh)
  .subscribe();}
  window.addEventListener('visibilitychange',()=>{if(!document.hidden)loadAll().catch(showFailure);});

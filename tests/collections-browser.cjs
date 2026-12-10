@@ -46,6 +46,15 @@ const mock=`(()=>{
    window.__tables.collection_cases[0].status='reconciled';
    return {data:'case1',error:null};
   }
+  if(name==='gp_collection_review_account'){
+   const c=window.__tables.collection_cases.find(x=>x.id===args.p_case_id),key='name:'+c.customer_name.toUpperCase();
+   const rows=window.__tables.gp_collection_account_review_state??=[];
+   const prior=rows.find(row=>row.account_key===key),id=(prior?.note_id||0)+1;
+   const note={id,category:args.p_action==='note'?'general':'followup',subject:'Internal account note',customer_name:c.customer_name,normalized_customer:c.normalized_customer,note:args.p_note,created_at:'2026-11-18T12:00:00Z',recorded_by:uid};
+   window.__tables.collection_account_notes.push(note);
+   const updated={account_key:key,case_id:c.id,customer_name:c.customer_name,note_id:id,note:args.p_note,created_at:note.created_at,in_review:args.p_action==='queue'||(args.p_action==='note'&&prior?.in_review)};
+   if(prior)Object.assign(prior,updated);else rows.push(updated);return{data:id,error:null};
+  }
   if(name==='gp_clear_collection_from_queue'){const c=window.__tables.collection_cases.find(c=>c.id===args.p_case_id);c.status='reconciled';c.manual_clear_reason=args.p_reason;return{data:null,error:null};}
   if(name==='gp_collections_clear_verified'){const c=window.__tables.collection_cases.find(c=>c.id===args.p_case_id);c.status='reconciled';c.cleared_at='2026-11-18T15:00:00Z';return{data:null,error:null};}
   if(name==='gp_collections_begin_snapshot')return{data:'staging',error:null};
@@ -72,16 +81,30 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  assert.equal(new URL(page.url()).hash, '#reports');
  const review=page.locator('#collectionReportReview');
  await review.getByText('1 unreviewed · 0 confirmed',{exact:false}).waitFor();
- await review.getByRole('button',{name:'100',exact:true}).click();
- await review.locator('form select').first().selectOption('paid');
- await review.getByLabel('Evidence or reason').fill('Checked receipt in QuickBooks');
+ await review.getByRole('button',{name:'Review next finding'}).click();
+ await review.getByRole('button',{name:'Needs follow-up'}).click();
+ assert.equal(await review.getByLabel('Review note').isVisible(),true);
+ await review.getByRole('button',{name:'Back one step'}).click();
+ await review.getByRole('button',{name:'The finding is correct'}).click();
+ await review.getByRole('button',{name:'Confirm payment & close case'}).click();
+ await review.getByLabel('Payment evidence or reference').fill('Checked receipt in QuickBooks');
  const beforeCases=Number(await page.locator('#metricCases').innerText());
- await review.getByRole('button',{name:'Save decision'}).click();
+ await review.getByRole('button',{name:'Confirm payment & review next'}).click();
  await review.getByText('0 unreviewed · 1 confirmed',{exact:false}).waitFor();
  await page.waitForFunction(previous=>Number(document.querySelector('#metricCases').textContent)===previous-1,beforeCases);
  await page.reload();
  await page.locator('#collectionReportReview').getByRole('heading', {name:'Report review'}).waitFor();
  await page.getByRole('link', {name:'Collection Queue', exact:true}).click();
+ await page.getByRole('button',{name:'Find an account'}).click();await page.locator('#accountSearch').fill('Example Customer');
+ await page.locator('#accountMatches button').first().click();await page.locator('#accountIntent').selectOption('queue');
+ await page.getByLabel('Internal account note',{exact:true}).fill('Review the full account together.');await page.getByRole('button',{name:'Save note & queue account'}).click();
+ await page.locator('#accountWorkList').getByText('Review the full account together.').waitFor();
+ await page.getByRole('link',{name:'Report Review',exact:true}).click();
+ await page.locator('#accountWorkList button').first().click();await page.locator('#accountIntent').selectOption('note');
+ await page.locator('#accountWorkNote').fill('Follow-up with accounting.');await page.locator('#saveAccountWork').click();await page.locator('#accountWorkList').getByText('Follow-up with accounting.').waitFor();
+ await page.locator('#accountWorkList button').first().click();await page.locator('#accountWorkHistory').getByText('Review the full account together.').waitFor();
+ await page.locator('#accountIntent').selectOption('complete');await page.locator('#accountWorkNote').fill('Account review complete.');await page.locator('#saveAccountWork').click();await page.locator('#accountWorkList').getByText('No accounts currently in review.').waitFor();
+ await page.getByRole('link',{name:'Collection Queue',exact:true}).click();
  await page.locator('#queueSource').selectOption('glassquest');assert.match(await page.locator('#queueCount').textContent(),/2 invoices/);
  await page.locator('#queueIdentity').selectOption('matched');await page.locator('#queueSearch').fill('$50.00');assert.match(await page.locator('#queueCount').textContent(),/1 invoices/);
  await page.locator('#queueSearch').fill('$51.00');assert.match(await page.locator('#queueCount').textContent(),/0 invoices/);
@@ -92,11 +115,17 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await page.locator('.col-customer summary').click();await page.getByRole('button',{name:'Review invoice',exact:true}).click();
  await page.locator('#caseSourceEvidence .col-source-field').filter({hasText:/ar paid\s*Paid/i}).first().waitFor({state:'attached'});
  assert.equal(await page.locator('#exportCaseEvidence').isEnabled(),true,'full raw evidence is available on demand');
+ await page.getByRole('button',{name:'Customer response',exact:true}).click();
+ await page.locator('#actionType').selectOption('payment_claim');assert.equal(await page.locator('#paymentReference').isVisible(),true);
+ assert.equal(await page.locator('#manualClearForm').isVisible(),false);
+ await page.locator('#guideBack').click();await page.getByRole('button',{name:'Clear from queue',exact:true}).click();
+ await page.getByRole('button',{name:'Use verified zero balance'}).click();
  await page.locator('#clearVerifiedForm').waitFor({state:'visible'});await page.locator('#clearVerifiedNote').fill('Confirmed payment and zero balance in Invoice List.');await page.getByRole('button',{name:'Archive verified settlement'}).click();await page.locator('#caseOverlay').waitFor({state:'hidden'});assert.match(await page.locator('#colMessage').textContent(),/archived/);
  await page.getByRole('link',{name:'Notes Registry',exact:true}).click();await page.locator('#notesCount').filter({hasText:'matching records'}).waitFor();
  await page.locator('#notesSearch').fill('CHECK-101');assert.match(await page.locator('#notesCount').textContent(),/1 matching/);assert.match(await page.locator('#notesRegistry').textContent(),/accounts payable/);await page.locator('#notesSearch').fill('');await page.locator('#notesType').selectOption('account');assert.match(await page.locator('#notesRegistry').textContent(),/AP instructions/);
  await page.getByRole('link',{name:'Collection Queue',exact:true}).click();await page.locator('#resetFilters').click();
  await page.locator('#queueSearch').fill('INV101');await page.locator('.col-customer summary').click();await page.getByRole('button',{name:'Review invoice',exact:true}).click();
+ await page.getByRole('button',{name:'Clear from queue',exact:true}).click();
  const clear=page.locator('#manualClearForm');assert.deepEqual(await clear.locator('option').allTextContents(),['Choose a reason','Paid','Deleted','Voided']);
  await clear.getByLabel('Reason',{exact:true}).selectOption('voided');await clear.getByRole('button',{name:'Clear from queue'}).click();
  await page.locator('#caseOverlay').waitFor({state:'hidden'});assert.match(await page.locator('#queueCount').textContent(),/0 invoices/);

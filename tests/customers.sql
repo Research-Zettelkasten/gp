@@ -199,3 +199,22 @@ select pg_temp.check_that((select manual_clear_reason is null and cleared_at is 
 rollback;
 
 \ir report-payments.sql
+
+\ir ../supabase/migrations/20261210161000_collection_account_reviews.sql
+begin;
+select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
+set role authenticated;
+select public.gp_collection_review_account(:'case_id','queue','Review all invoices together',null,'d0000000-0000-4000-a000-000000000001') as account_note_id \gset
+select pg_temp.check_that((select in_review from public.gp_collection_account_review_state where case_id=:'case_id'),'account enters review');
+select pg_temp.check_that((select public.gp_collection_review_account(:'case_id','queue','Review all invoices together',null,'d0000000-0000-4000-a000-000000000001')=:'account_note_id'),'retry returns original note');
+select pg_temp.expect_error(format('select public.gp_collection_review_account(%L,%L,%L,null,gen_random_uuid())',:'case_id','complete','Outdated'),'Another employee updated');
+select public.gp_collection_review_account(:'case_id','note','Updated account plan',:'account_note_id',gen_random_uuid()) as updated_account_note \gset
+select pg_temp.check_that((select in_review and note_id=:'updated_account_note' from public.gp_collection_account_review_state where case_id=:'case_id'),'account note preserves queue state');
+select public.gp_collection_review_account(:'case_id','complete','Finished account review',:'updated_account_note',gen_random_uuid()) as completion_id \gset
+select pg_temp.check_that((select not in_review from public.gp_collection_account_review_state where case_id=:'case_id'),'complete whole account');
+select public.gp_collection_review_account(:'case_id','queue','Return account to review',:'completion_id',gen_random_uuid());
+select pg_temp.check_that((select count(*)=1 and bool_and(in_review) from public.gp_collection_account_review_state where case_id=:'case_id'),'requeue creates a single active account');
+select set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',true);
+select pg_temp.expect_error(format('select public.gp_collection_review_account(%L,%L,%L,null,gen_random_uuid())',:'case_id','note','Private'),'Collections permission');
+select pg_temp.check_that((select count(*)=0 from public.gp_collection_account_review_state),'account history respects Collections permission');
+rollback;
