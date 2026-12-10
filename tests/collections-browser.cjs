@@ -27,7 +27,7 @@ const mock=`(()=>{
  function from(table){let filters=[],offset=0,end=499,insert=null,fields='*';
   const q={select(value){fields=value||'*';return q;},order(){return q;},limit(n){end=n-1;return q;},range(a,b){offset=a;end=b;return q;},eq(k,v){filters.push(r=>r[k]===v);return q;},neq(k,v){filters.push(r=>r[k]!==v);return q;},in(k,vs){filters.push(r=>vs.includes(r[k]));return q;},lt(k,v){filters.push(r=>r[k]<v);return q;},gte(){return q;},lte(k,v){filters.push(r=>r[k]<=v);return q;},gt(){return q;},insert(v){insert=v;return q;},upsert(v){insert=v;return q;},update(){return q;},
    maybeSingle(){return Promise.resolve(result(true));},single(){return q.maybeSingle();},then(ok,no){return Promise.resolve(result(false)).then(ok,no);}};
-  function result(single){if(table==='outstanding_quotes'&&window.__failQuotes)return{data:null,error:{message:'Synthetic connection failure'}};if(insert){if(table==='collection_payment_reports')insert=[{...insert,id:insert.source==='qbo'?'qbo-receipts':'payments',saved_at:'2026-11-18T12:00:00Z'}];window.__tables[table]??=[];window.__tables[table].push(...insert);insert=null;}const rows=(window.__tables[table]||[]).filter(r=>filters.every(f=>f(r))).slice(offset,end+1);const data=table==='collection_source_rows'&&fields.includes('balance_present:raw->balance_present')?
+  function result(single){if(table==='outstanding_quotes'&&window.__failQuotes)return{data:null,error:{message:'Synthetic connection failure'}};if(insert){if(table==='collection_payment_reports')insert=[{...insert,id:insert.source==='qbo'?'qbo-receipts':'payments',saved_at:'2026-11-18T12:00:00Z'}];window.__tables[table]??=[];window.__tables[table].push(...insert);insert=null;}const source=table==='gp_collection_queue_evidence'?window.__tables.collection_source_rows.filter(r=>r.import_id!=='verify'||window.__tables.collection_cases.some(c=>c.case_key===r.case_key)):window.__tables[table];const rows=(source||[]).filter(r=>filters.every(f=>f(r))).slice(offset,end+1);const data=table==='gp_collection_queue_evidence'?rows.map(row=>({...row,edi_status:row.raw?.edi_status,balance_present:row.raw?.balance_present})):table==='collection_source_rows'&&fields.includes('balance_present:raw->balance_present')?
  rows.map(row=>Object.fromEntries(fields.split(',').map(k=>k.includes(':')?[k.split(':')[0],row.raw?.[k.split(':')[0]]]:[k,row[k]]))):rows;
  return{data:single?(data[0]||null):data,count:data.length,error:null};}return q;
  }
@@ -136,11 +136,19 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await page.locator('#queueStatus').selectOption('reconciled');await page.locator('.col-customer summary').click();
  await page.locator('#queueList').getByText('Cleared · voided',{exact:true}).waitFor();
  await page.getByRole('link',{name:'Import Center',exact:true}).click();assert.equal(await page.locator('#uploadGlassquest').isDisabled(),true);
- const paymentCsv='Customer,Tran. #,Tran. Type,Tran. Date,Applied,Unapplied,Detail Amt.,Detail Ref. #,Detail Date,Detail Tran. Type\nExample Customer,42,P,11/18/2026,50,,50,100 REF,01/01/2026,I';
+ await page.evaluate(()=>{
+  const source=window.__tables.collection_source_rows[0];
+  window.__tables.collection_source_rows.push({...source,id:24,case_key:'INV|EXAMPLE CUSTOMER|777',invoice_number:'777',open_balance:10});
+  window.__tables.collection_imports.find(r=>r.id==='verify').row_count=2;
+ });
+ await page.locator('#refreshBtn').click();
+ await page.locator('#syncStatus').filter({hasText:'tracked invoices'}).waitFor();
+ const paymentCsv='Customer,Tran. #,Tran. Type,Tran. Date,Applied,Unapplied,Detail Amt.,Detail Ref. #,Detail Date,Detail Tran. Type\nExample Customer,42,P,11/18/2026,50,,50,100 REF,01/01/2026,I\nExample Customer,43,P,11/18/2026,40,,40,777 REF,01/01/2026,I';
  await page.locator('#paymentUpload').setInputFiles({name:'payments.csv',mimeType:'text/csv',buffer:Buffer.from(paymentCsv)});
- await page.locator('#paymentPreviewStatus').filter({hasText:'1 allocated'}).waitFor();
+ await page.locator('#paymentPreviewStatus').filter({hasText:'2 allocated'}).waitFor();
  await page.getByRole('button',{name:'Save payment report'}).click();
  await page.locator('#paymentResults').getByText('QBO shows zero',{exact:true}).waitFor();
+ await page.locator('#paymentResults').getByText('QBO balance already reduced',{exact:true}).waitFor();
  assert.equal(await page.locator('#paymentExport').isEnabled(),true);
  const receipts='Invoices and Received Payments\nCustomer full name,Date,Transaction type,Amount,Applied to invoice,Amount applied\nExample Customer,11/18/2026,Payment,50,100,50';
  await page.locator('#qboReceiptUpload').setInputFiles({name:'qbo-receipts.csv',mimeType:'text/csv',buffer:Buffer.from(receipts)});

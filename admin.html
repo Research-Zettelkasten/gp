@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <script src="gp-theme-init.js?v=20261123b"></script>
-  <script src="portal-utils.js?v=20261123f"></script>
+  <script src="portal-utils.js?v=20261210speed"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>GLASSPRO | Executive Management & MultiplyOS Hub</title>
@@ -2144,50 +2144,33 @@
 
       if (isCloudConnected) {
         try {
-          const uRes = await supabaseClient.from("app_users").select("*").order("id", { ascending: true });
-          if (uRes.error) throw uRes.error;
-          if (Array.isArray(uRes.data)) {
-            usersList = uRes.data.map(GP.normalizeProfile);
-            localStorage.setItem("gp_app_users", JSON.stringify(usersList));
-          }
-
-          const tRes = {data:await GP.fetchAllRows(supabaseClient.from("time_logs").select("*").order("id", { ascending: false }))};
-          if (tRes.data) {
-            timeLogs = tRes.data; // Supabase is authoritative after a successful load.
-            localStorage.setItem("gp_time_logs", JSON.stringify(timeLogs));
-          }
-
-          const cRes = {data:await GP.fetchAllRows(supabaseClient.from("commission_logs").select("*").order("id", { ascending: false }))};
-          if (cRes.data) {
-            commissionLogs = cRes.data;
-            localStorage.setItem("gp_commission_logs", JSON.stringify(commissionLogs));
-          }
-
-          const vRes = {data:await GP.fetchAllRows(supabaseClient.from("vehicle_inspections").select("*").order("id", { ascending: false }))};
-          if (vRes.data) {
-            vehicleLogs = vRes.data;
-            localStorage.setItem("gp_vehicle_logs", JSON.stringify(vehicleLogs));
-          }
-
-          fleetVehicles = await GP.fetchAllRows(supabaseClient.from("fleet_vehicles").select("*").order("id", { ascending: true }));
-          localStorage.setItem("gp_fleet_garage", JSON.stringify(fleetVehicles));
-
-          const aRes = {data:await GP.fetchAllRows(supabaseClient.from("audit_logs").select("*").order("id", { ascending: false }))};
-          if (aRes.data) {
-            auditLogs = aRes.data;
-            localStorage.setItem("gp_audit_logs", JSON.stringify(auditLogs));
-          }
-
-          const activeRes = await supabaseClient.from("active_time_sessions").select("*").order("started_at", { ascending: true });
-          if (activeRes.error) { activeTimeSessionsConfirmed = false; throw activeRes.error; }
-          if (Array.isArray(activeRes.data)) { activeTimeSessions = activeRes.data; activeTimeSessionsConfirmed = true; }
-
-          const qRes = {data:await GP.fetchAllRows(supabaseClient.from("outstanding_quotes").select("*").order("quote_number", { ascending: false }))};
-          if (!qRes.error && Array.isArray(qRes.data)) {
-            const cloudQuotes=qRes.data.map(r=>({quote_number:r.quote_number,quote_date:r.quote_date,module:r.module,customer_name:r.customer_name,phone:r.phone,has_cell:r.has_cell,subtotal:Number(r.subtotal||0),tax:Number(r.tax||0),total:Number(r.total||0),csr:r.original_csr||"",parts:r.parts||[],status:r.status||"open",contact_attempts:r.contact_attempts||0,call_data:r.call_data&&Object.keys(r.call_data).length?r.call_data:null,admin_coaching_note:r.admin_coaching_note||""}));
+          const allRows=(table,column="id",ascending=false)=>GP.fetchAllRows(supabaseClient.from(table).select("*").order(column,{ascending}),1000);
+          const read=async table=>{
+            const {data,error}=await table;
+            if(error)throw error;
+            return data;
+          };
+          const save=(key,rows)=>localStorage.setItem(key,JSON.stringify(rows));
+          const updates=await Promise.allSettled([
+            read(supabaseClient.from("app_users").select("*").order("id",{ascending:true})).then(rows=>{
+              usersList=rows.map(GP.normalizeProfile);save("gp_app_users",usersList);
+            }),
+            allRows("time_logs").then(rows=>{timeLogs=rows;save("gp_time_logs",rows);}),
+            allRows("commission_logs").then(rows=>{commissionLogs=rows;save("gp_commission_logs",rows);}),
+            allRows("vehicle_inspections").then(rows=>{vehicleLogs=rows;save("gp_vehicle_logs",rows);}),
+            allRows("fleet_vehicles","id",true).then(rows=>{fleetVehicles=rows;save("gp_fleet_garage",rows);}),
+            allRows("audit_logs").then(rows=>{auditLogs=rows;save("gp_audit_logs",rows);}),
+            read(supabaseClient.from("active_time_sessions").select("*").order("started_at",{ascending:true})).then(rows=>{
+              activeTimeSessions=rows;activeTimeSessionsConfirmed=true;
+            }).catch(error=>{activeTimeSessionsConfirmed=false;throw error;}),
+            allRows("outstanding_quotes","quote_number").then(rows=>{
+            const cloudQuotes=rows.map(r=>({quote_number:r.quote_number,quote_date:r.quote_date,module:r.module,customer_name:r.customer_name,phone:r.phone,has_cell:r.has_cell,subtotal:Number(r.subtotal||0),tax:Number(r.tax||0),total:Number(r.total||0),csr:r.original_csr||"",parts:r.parts||[],status:r.status||"open",contact_attempts:r.contact_attempts||0,call_data:r.call_data&&Object.keys(r.call_data).length?r.call_data:null,admin_coaching_note:r.admin_coaching_note||""}));
             quoteLogs=cloudQuotes;
             localStorage.setItem("glasspro_quotes_v1",JSON.stringify(quoteLogs));
-          }
+            })
+          ]);
+          const failed=updates.find(result=>result.status==="rejected");
+          if(failed)throw failed.reason;
         } catch (e) {
           console.warn("Management cloud refresh failed; showing available cached data:", e);
           const syncBadge = document.getElementById("timeLiveSyncStatus");

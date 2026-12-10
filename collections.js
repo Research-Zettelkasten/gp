@@ -39,7 +39,7 @@ function creditDetail(account){
  return '<details><summary>'+safe(account.customer)+' · '+safe(dollars(account.net/100))+' net · '+safe(formatDate(account.report.report_as_of))+'</summary><div class="col-table-wrap"><table><thead><tr><th>Transaction</th><th>Reference</th><th>Date</th><th>Signed balance</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
 }
 function casesSorted(cases){const order={Critical:0,High:1,Medium:2,Standard:3};const sort=$('queueSort').value;return [...cases].sort((a,b)=>sort==='balance'?assessment(b).callAmount-assessment(a).callAmount:sort==='customer'?queueCustomer(a).localeCompare(queueCustomer(b)):sort==='followup'?String(a.next_follow_up||'9999').localeCompare(String(b.next_follow_up||'9999')):order[casePriority(a)]-order[casePriority(b)]||caseValue(b)-caseValue(a));}
-function caseById(id){return state.cases.find(c=>c.id===id);}
+function caseById(id){return state.caseMap?.get(id);}
 function reportReview() {
  return window.GPReportReview.mount($('collectionReportReview'),supabaseClient,false,{
   accountFor:id=>accountKey(caseById(id)),openAccount:id=>accountReview.open(caseById(id)),
@@ -68,9 +68,9 @@ async function readQueueEvidence(imports){
  const full=I.agingReports(imports).find(i=>i.source==='qbo'&&i.report_scope==='full');
  if(full&&!ids.includes(full.id))ids.push(full.id);
  if(!ids.length)return [];
- return fetchAll(supabaseClient.from('collection_source_rows').select(queueEvidenceFields).in('import_id',ids).order('id'),500,180000);
+ return fetchAll(supabaseClient.from('gp_collection_queue_evidence').select('*').in('import_id',ids).order('id'),1000,180000);
 }
-let refreshWork=null, refreshAgain=false, liveTimer=null;
+let refreshWork=null, refreshAgain=false, liveTimer=null, staffReady=null;
 function loadAll(){
  if(!state.profile)return Promise.resolve();
  clearTimeout(liveTimer);liveTimer=null;
@@ -93,19 +93,20 @@ async function readCollections(){
  setLoading('Reading report evidence…');
  const importsRead=fetchAll(supabaseClient.from('collection_imports').select('*').order('created_at',{ascending:false}).order('id'),500,30000);
  const [cases,imports,identities,evidence,runs,accountRows]=await Promise.all([
-  fetchAll(supabaseClient.from('collection_cases').select('*').order('created_at',{ascending:false}).order('id'),500,30000),
+  fetchAll(supabaseClient.from('collection_cases').select('*').order('created_at',{ascending:false}).order('id'),1000,30000),
   importsRead,
   fetchAll(supabaseClient.from('gp_quest_invoice_identity').select('*').order('legacy_id'),500,30000),
   importsRead.then(readQueueEvidence),
   supabaseClient.from('gp_collection_reconciliation_runs').select('review_details').order('created_at',{ascending:false}).limit(10),
-  fetchAll(supabaseClient.from('gp_collection_account_review_state').select('*').order('account_key'),500,30000)
+  fetchAll(supabaseClient.from('gp_collection_account_review_state').select('*').order('account_key'),500,30000),
+  staffReady
  ]);
  if(runs.error&&!['42P01','PGRST205'].includes(runs.error.code))throw runs.error;
  const chosen=I.selectedImports(imports);
  const byCase=new Map(identities.map(row=>[row.legacy_linked_to||row.legacy_id,row]));
  for(const c of cases)c.invoice_identity=byCase.get(c.id);
  state.accountReviews=new Map(accountRows.map(r=>[r.account_key,r]));
- state.cases=cases;state.imports=I.newest(imports).concat(imports.filter(i=>i.status!=='complete'));state.index=I.evidenceIndex(imports,evidence);
+ state.caseMap=new Map(cases.map(c=>[c.id,c]));state.cases=cases;state.imports=I.newest(imports).concat(imports.filter(i=>i.status!=='complete'));state.index=I.evidenceIndex(imports,evidence);
  const today=localDay();
  state.assessment=new Map(cases.map(c=>{
   const a=I.assess(c,state.index,today);
@@ -385,6 +386,10 @@ function renderCaseIntelligence(c){
  insuranceFields.disabled=!a.insurance;insuranceFields.classList.toggle('hidden',!a.insurance);
  $('insurerRemittance').value='';$('insurerQboPosting').value='';
  $('legacyCustomer').value='';$('legacyLinkNote').value='';
+ $('legacyTarget').replaceChildren();
+}
+function prepareLegacyTargets(c){
+ if($('legacyTarget').options.length)return;
  const candidates=state.cases.filter(t=>t.id!==c.id&&!t.legacy_unmatched&&!t.legacy_linked_to&&!t.glassquest_import_id).sort((a,b)=>Number(C.num(b.invoice_number)===C.num(c.invoice_number))-Number(C.num(a.invoice_number)===C.num(c.invoice_number))||a.customer_name.localeCompare(b.customer_name));
  $('legacyTarget').innerHTML='<option value="">Create a case for a verified customer below</option>'+candidates.map(t=>`<option value="${safe(t.id)}">${C.num(t.invoice_number)===C.num(c.invoice_number)?'Possible number match · ':''}${safe(t.customer_name)} · ${safe(t.invoice_number||'No invoice')}</option>`).join('');
 }
@@ -402,6 +407,7 @@ function setCasePath(path,focus=false){
  $('guideVerified').hidden=path!=='clear'||a.category!=='verified';
  $('clearVerifiedForm').classList.toggle('hidden',path!=='verified'||a.category!=='verified');
  $('legacyLinkForm').classList.toggle('hidden',path!=='accounting'||!c.legacy_unmatched||!!c.legacy_linked_to||!state.profile?.perm_admin);
+ if(!$('legacyLinkForm').classList.contains('hidden'))prepareLegacyTargets(c);
  const paths={contact:['contacted','no_answer','left_voicemail','statement_sent','payment_claim','promise','promise_broken','wrong_number','disputed'],
   accounting:['research',...(!archived?['disputed','rectified']:[]),...(c.needs_mainstreet_update&&!c.mainstreet_confirmed_at?['confirm_mainstreet']:[]),...(c.needs_qbo_update&&!c.qbo_confirmed_at?['confirm_qbo']:[])],
   note:['note',...(archived||c.status==='resolved_pending'?['reopen']:[])]};
@@ -495,10 +501,10 @@ function bind(){document.querySelectorAll('.col-tab').forEach(b=>b.addEventListe
 async function boot(){bind();$('closeoutDate').value=localDay();try{
  if(!window.supabase?.createClient)throw Error('Supabase library did not load. Check your network connection.');supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
  state.profile=await GP.requireAuth(supabaseClient,'perm_collections');if(!state.profile)return;
- const auth=await supabaseClient.auth.getUser();state.authId=auth.data?.user?.id;if(!state.authId)throw Error('Auth session unavailable');
+ state.authId=state.profile.auth_user_id;if(!state.authId)throw Error('Auth session unavailable');
  $('activeUserName').textContent=state.profile.employee_name||'Signed-in employee';$('reconcileVerifiedBtn').classList.toggle('hidden',!state.profile.perm_admin);
  if(!state.profile.perm_admin){document.querySelector('[data-tab="imports"]')?.classList.add('hidden');document.querySelector('[data-pane="imports"]')?.classList.add('hidden');}
- await loadStaff();await loadAll();
+ staffReady=loadStaff();await loadAll();
  const invoiceSearch=new URLSearchParams(location.search).get('invoice');
  if(invoiceSearch){$('queueSearch').value=invoiceSearch;renderQueue();}
  const requestedCase=new URLSearchParams(location.search).get('case');if(requestedCase&&caseById(requestedCase)){const c=caseById(requestedCase);renderCase(caseById(c.legacy_linked_to)||c);}
