@@ -188,5 +188,5 @@
    return {...p,flag,balance,original,asOf,note:note||actions[flag]};
   });
  }
- return {parse,parseQbo,receiptTitle,compare,compareReceipts,flags,actions};
+ return {parse,parseQbo,receiptTitle,compare,compareReceipts,documentNumber,flags,actions};
 });

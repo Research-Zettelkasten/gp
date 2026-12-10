@@ -242,3 +242,21 @@ set role authenticated;
 select pg_temp.check_that((select count(*)=1 from public.gp_collection_queue_evidence where import_id=:'unmatched_import'),'historical evidence appears immediately when the case is tracked');
 select pg_temp.check_that(not has_table_privilege('anon','public.gp_collection_queue_evidence','select'),'anonymous access denied');
 rollback;
+
+\ir ../supabase/migrations/20261210195500_collection_review_plans.sql
+begin;
+select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
+set role authenticated;
+select public.gp_collection_plan_account(:'case_id','queue','Handle as one account',null,'db000000-0000-4000-a000-000000000001','22222222-2222-4222-8222-222222222222','2026-12-18',true) as newplan \gset
+select public.gp_collection_plan_account(:'case_id','queue','Handle as one account',null,'db000000-0000-4000-a000-000000000001','22222222-2222-4222-8222-222222222222','2026-12-18',true);
+select public.gp_collection_review_account(:'case_id','note','Checking statements',:'newplan',gen_random_uuid()) as newerplan \gset
+select pg_temp.check_that((select owner_id='22222222-2222-4222-8222-222222222222' and follow_up_on='2026-12-18' and in_review from public.gp_collection_account_review_state where case_id=:'case_id'),'ordinary notes preserve plans');
+select pg_temp.expect_error(format('select public.gp_collection_plan_account(%L,%L,%L,%L,gen_random_uuid(),null,null,true)',:'case_id','plan','',:'newplan'),'Another employee updated');
+select public.gp_collection_plan_account(:'case_id','plan','',:'newerplan',gen_random_uuid(),null,null,true);
+select pg_temp.check_that((select owner_id is null and follow_up_on is null and in_review from public.gp_collection_account_review_state where case_id=:'case_id'),'plan can be cleared with audit');
+select public.gp_save_collection_bookmark('{"version":1,"shown":200}',now());
+select public.gp_save_collection_bookmark('{"version":1,"shown":100}',now()-interval '1 hour');
+select pg_temp.check_that((select position->>'shown'='200' from public.gp_collection_review_bookmarks),'older bookmark does not overwrite newer');
+select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',true);
+select pg_temp.check_that(not exists(select 1 from public.gp_collection_review_bookmarks),'bookmark private to employee');
+rollback;

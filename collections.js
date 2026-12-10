@@ -22,8 +22,10 @@ const state={accountReviews:new Map(),profile:null, authId:null, cases:[],import
 const accountKey=window.GPAccountReview.key;
 const accountReview=window.GPAccountReview.create({state,db:()=>supabaseClient,refresh:loadAll,notify:message,
  onSaved:c=>{if(state.currentCase&&accountKey(c)===accountKey(state.currentCase))closeCase();},
+ onOpen:c=>reviewPosition.opened(c,'account'),dayLabel:formatDate,
  openInvoice:c=>{if(state.currentCase)closeCase();renderCase(c);},currency:dollars,date:relative,
  staffName:id=>state.staff.find(x=>x.auth_user_id===id)?.employee_name||'Staff member'});
+const reviewPosition=createReviewPosition({state,byId:$,db:()=>supabaseClient,caseById,applyTab,render:renderQueue,notify:message,openAccount:c=>accountReview.open(c),openInvoice:renderCase});
 function message(text,isError=false){const el=$('colMessage');el.textContent=text||'';el.classList.toggle('error',!!isError);const dialog=$('caseMessage');if(dialog&&state.currentCase){dialog.textContent=text||'';dialog.classList.toggle('error',!!isError);}}
 function setLoading(text){$('syncStatus').textContent=text;}
 function exceptionDiff(c){const a=assessment(c);return a.mainstreet&&a.qbo?+(Number(a.mainstreet.open_balance)-Number(a.qbo.open_balance)).toFixed(2):null;}
@@ -174,6 +176,8 @@ function renderQueue(){
  }).join(''):'<div class="col-empty">No invoices match these filters. Reset the filters or review the Import center.</div>';
  $('showMore').classList.toggle('hidden',groups.size<=state.shown);
  for(const [index,group] of Array.from($('queueList').querySelectorAll('.col-customer')).entries()){
+  group.dataset.anchor=selected[index].cases[0].id;
+  group.querySelector('summary').addEventListener('click',()=>setTimeout(()=>reviewPosition.capture(null,group.open?group.dataset.anchor:null),0));
   group.addEventListener('toggle',()=>{
    const target=group.querySelector('.col-invoices');
    if(group.open&&!target.hasChildNodes()){
@@ -236,11 +240,11 @@ function updateAccountBanner(c){
  const row=state.accountReviews.get(accountKey(c));const banner=$('caseAccountBanner');
  banner.hidden=!row?.in_review;
  if(row?.in_review){
-  banner.textContent='This account is being handled as a whole. Individual invoice outreach is paused.';
+  banner.textContent='Handled at account level. Individual invoice outreach is paused. '+accountReview.planLabel(row);
   $('callScript').textContent=banner.textContent;
  }
 }
-function renderCase(c){state.returnFocus=document.activeElement;state.currentCase=c;$('caseMessage').textContent='';renderCaseIntelligence(c);$('caseTitle').textContent=queueCustomer(c);$('caseSubtitle').textContent=`Invoice ${c.invoice_number||'un-numbered'} · ${readableStatus(c.status)} · ${casePriority(c)} priority`;
+function renderCase(c){reviewPosition.opened(c,'invoice');state.returnFocus=document.activeElement;state.currentCase=c;$('caseMessage').textContent='';renderCaseIntelligence(c);$('caseTitle').textContent=queueCustomer(c);$('caseSubtitle').textContent=`Invoice ${c.invoice_number||'un-numbered'} · ${readableStatus(c.status)} · ${casePriority(c)} priority`;
  const facts=[['Eligible follow-up amount',assessment(c).callAmount>0?dollars(assessment(c).callAmount):contactStatus(assessment(c))],['GlassQuest baseline',dollars(c.glassquest_balance)],['Mainstreet balance',dollars(c.mainstreet_balance)],['QBO open balance',dollars(c.qbo_balance)],['Phone',c.phone||'Not in export'],['Contact',c.contact||'Not in export'],['Customer address',[c.street_address,c.city,c.state_code,c.zip_code].filter(Boolean).join(', ')||'Not in export'],['Last purchase (Mainstreet)',c.last_purchase_text||'Not in export'],['Last payment (Mainstreet)',c.last_payment_text||'Not in export'],['EDI status',c.edi_status||'Not in export'],['EDI activity',c.edi_activity||'Not in export'],['Mainstreet imported note',c.source_collection_notes||'No note in this export'],['QBO store',c.qbo_store_name||'Not in export'],['Invoice date',formatDate(c.invoice_date)],['Due date',formatDate(c.due_date)],['Source missing from latest export',sourceCoverage(c).join(' + ')||'None'],['QBO days past due',assessment(c).overdue??'Unavailable'],['Last Mainstreet import',relative(c.mainstreet_seen_at)],['Last QBO import',relative(c.qbo_seen_at)],['Assigned to',state.staff.find(x=>x.auth_user_id===c.assigned_to)?.employee_name||(c.assigned_to?'Staff member':'Not assigned')],['Accounting fixes still needed',pendingSystems(c).join(' + ')||'None']];
  $('caseFacts').innerHTML=facts.map(([k,v])=>`<div class="col-case-fact"><small>${safe(k)}</small><b>${safe(v)}</b></div>`).join('');
  const eligibility=assessment(c);
@@ -482,14 +486,14 @@ function bindIntelligence(){
  $('manualClearForm').addEventListener('submit',clearFromQueue);
  $('manualClearReason').addEventListener('change',updateManualInsurance);
  $('clearVerifiedForm').addEventListener('submit',saveVerified);$('legacyLinkForm').addEventListener('submit',linkLegacy);
- $('resetFilters').addEventListener('click',()=>{['queueSearch','queueMin','queueMax'].forEach(id=>$(id).value='');['queueOverdue','queueWork','queueAging','queueIdentity','queueSource','queueEvidence','queuePriority','queueAge','queueFollowup','queueAssignee'].forEach(id=>$(id).value='all');$('queueStatus').value='active';$('queueSort').value='priority';state.shown=100;renderQueue();});
+ $('resetFilters').addEventListener('click',()=>{['queueSearch','queueMin','queueMax'].forEach(id=>$(id).value='');['queueOverdue','queueWork','queueAging','queueIdentity','queueSource','queueEvidence','queuePriority','queueAge','queueFollowup','queueAssignee'].forEach(id=>$(id).value='all');$('queueStatus').value='active';$('queueSort').value='priority';state.shown=100;renderQueue();reviewPosition.capture();});
  ['notesSearch','notesCustomer','notesType','notesAuthor','notesCategory','notesFrom','notesTo'].forEach(id=>$(id).addEventListener(/Search|Customer/.test(id)?'input':'change',()=>{state.notesShown=100;renderRegistry();}));$('moreNotes').addEventListener('click',()=>{state.notesShown+=100;renderRegistry();});
  $('exportNotes').addEventListener('click',()=>downloadCollectionCsv(`GLASSPRO-Collections-Notes-${localDay()}.csv`,['Recorded at','Type','Customer','Invoice','Category','Subject','Note','Author ID','Case ID','References'],filteredRegistry().map(r=>[r.created_at,r.registry_type,r.customer_name,r.invoice_number,r.category,r.subject,r.note,r.recorded_by,r.case_id||'',JSON.stringify(r.details||{})])));
  $('exportQueue').addEventListener('click',()=>downloadCollectionCsv(`GLASSPRO-Collections-Queue-${localDay()}.csv`,['Customer','Invoice','Mainstreet balance','QBO balance','GlassQuest baseline','Eligible follow-up amount','Contact review','Days overdue at report date','Work status','Evidence','Invoice match','Invoice age days','Report as of','Follow-up','Assigned employee ID'],filterCases().map(c=>{const a=assessment(c);return[queueCustomer(c),c.invoice_number,a.mainstreet?.open_balance,a.qbo?.open_balance,a.glassquest?.open_balance,a.callAmount,contactStatus(a),a.overdue,c.status,a.label,identitySummary(c),a.age,a.lastReport,c.next_follow_up,c.assigned_to];})));
  document.addEventListener('keydown',e=>{if(e.key!=='Tab'||!state.currentCase)return;const items=[...$('caseOverlay').querySelectorAll('button,input,select,textarea,a[href]')].filter(el=>!el.disabled&&el.getClientRects().length);const first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}});
 }
-function bind(){document.querySelectorAll('.col-tab').forEach(b=>b.addEventListener('click',()=>applyTab(b.dataset.tab)));$('btnSignOut').addEventListener('click',()=>GP.signOut(supabaseClient));$('refreshBtn').addEventListener('click',()=>loadAll().catch(showFailure));
- ['queueSearch','queueStatus','queuePriority','queueSort','queueOverdue','queueWork','queueAging','queueSource','queueIdentity','queueEvidence','queueAge','queueFollowup','queueAssignee','queueMin','queueMax'].forEach(id=>$(id).addEventListener(/Search|Min|Max/.test(id)?'input':'change',()=>{state.shown=100;renderQueue();}));$('showMore').addEventListener('click',()=>{state.shown+=100;renderQueue();});
+function bind(){document.querySelectorAll('.col-tab').forEach(b=>b.addEventListener('click',()=>applyTab(b.dataset.tab)));$('btnSignOut').addEventListener('click',()=>{reviewPosition.forget();GP.signOut(supabaseClient);});$('refreshBtn').addEventListener('click',()=>loadAll().catch(showFailure));
+ reviewPosition.fields.forEach(id=>$(id).addEventListener(/Search|Min|Max/.test(id)?'input':'change',()=>{state.shown=100;renderQueue();reviewPosition.capture();}));$('showMore').addEventListener('click',()=>{state.shown+=100;renderQueue();reviewPosition.capture();});
  $('uploadMainstreet').addEventListener('change',e=>uploadCsv('mainstreet',e.target.files[0]));$('uploadQbo').addEventListener('change',e=>uploadCsv('qbo',e.target.files[0]));
  bindIntelligence();
  $('closeoutDate').addEventListener('change',()=>loadCloseout().catch(showFailure));$('exportCloseout').addEventListener('click',exportCloseout);$('printCloseout').addEventListener('click',()=>window.print());
@@ -504,7 +508,7 @@ async function boot(){bind();$('closeoutDate').value=localDay();try{
  state.authId=state.profile.auth_user_id;if(!state.authId)throw Error('Auth session unavailable');
  $('activeUserName').textContent=state.profile.employee_name||'Signed-in employee';$('reconcileVerifiedBtn').classList.toggle('hidden',!state.profile.perm_admin);
  if(!state.profile.perm_admin){document.querySelector('[data-tab="imports"]')?.classList.add('hidden');document.querySelector('[data-pane="imports"]')?.classList.add('hidden');}
- staffReady=loadStaff();await loadAll();
+ staffReady=loadStaff();void reviewPosition.init();await loadAll();
  const invoiceSearch=new URLSearchParams(location.search).get('invoice');
  if(invoiceSearch){$('queueSearch').value=invoiceSearch;renderQueue();}
  const requestedCase=new URLSearchParams(location.search).get('case');if(requestedCase&&caseById(requestedCase)){const c=caseById(requestedCase);renderCase(caseById(c.legacy_linked_to)||c);}
