@@ -32,3 +32,39 @@ test('a confirmed payment stays archived on aging and same-day reuploads',()=>{
   assert.equal(I.assess(paid,I.evidenceIndex([report],[row('check',25)]),day).reappeared,reopens);
  }
 });
+
+test('aging summary counts last known balances once and requires evidence to classify a cleared case',()=>{
+ const I=require('../collections-intelligence.js');
+ const prior={id:'old',source:'qbo',status:'complete',report_kind:'open_invoices',report_as_of:'2026-01-01'};
+ const verified={...prior,id:'verify',report_kind:'invoice_verification',report_as_of:'2026-02-01'};
+ const row=(k,cents)=>({case_key:k,transaction_type:'invoice',invoice_number:k,transaction_date:'2025-12-01',open_balance:cents/100});
+ const before=[row('remains',100),row('missing',2200),row('zero',300),row('alias',100),row('credit',-500)];
+ before[3].customer_id='known';const after=[row('remains',0),{...before[3],case_key:'renamed',customer_identity_verified:true}];
+ const cases=[{id:'z',case_key:'zero',status:'reconciled',cleared_import_id:'verify'}];
+ const rows=I.missingInvoices(before,after,cases,[prior,verified],prior);
+ assert.deepEqual(rows.map(r=>[r.invoice,r.cents,r.outcome]),[['missing',2200,'Needs review'],['zero',300,'Verified zero and archived']]);
+ assert.equal(I.missingInvoices(before,[after[0],{...after[1],customer_identity_verified:false}],cases,[prior,verified],prior).length,3);
+});
+test('aging detail reconciles its printed open balance and warns when it lists only past-due buckets',()=>{
+ const I=require('../collections-intelligence.js');
+ const file='A/R Aging Detail Report\nAs of Dec 10, 2026\n,Date,Transaction type,Num,Customer full name,Due date,Amount,Open balance\n1 - 30 days past due\n,12/01/2026,Invoice,123456,Sample,12/01/2026,50,50\n,12/02/2026,Payment,,Sample,12/02/2026,-10,-10\nTOTAL,,,,,,,40';
+ const result=I.parseReport('qbo',file);assert.equal(result.printed_total,40);assert.match(result.warnings.join(' '),/Current/);
+ assert.throws(()=>I.parseReport('qbo',file.slice(0,-2)+'65'),/printed QBO total/);
+ assert.deepEqual(I.ledgerGroups(result.rows).map(g=>[g.type,g.cents]),[['invoice',5000],['payment',-1000]]);
+});
+test('payment details respect invoice allocations, unapplied amounts, dates, identity and newer omissions',()=>{
+ const P=require('../collections-payments');
+ const heads=['Customer','Tran. #','Tran. Type','Tran. Date','Applied','Unapplied','Detail Amt.','Detail Ref. #','Detail Date','Detail Tran. Type','Master','Master Amt'];
+ const lines=[['Test','200','P','12/08/2026','70','','40','123456 000','11/01/2026','I','100','90'],['Test','200','P','12/08/2026','70','','30','123457B misc','11/02/2026','I','100','90'],['Test','201','P','12/08/2026','','20','20','','','','100','90']];
+ const p=P.parse([heads,...lines,lines[0]]);assert.deepEqual(p.map(r=>[r.kind,r.amount]),[['invoice',40],['invoice',30],['unapplied',20]]);
+ assert.throws(()=>P.parse([heads,...lines,lines[0].map((v,i)=>i===6?'6':v)]),/Conflicting/);
+ assert.equal(P.parse([heads,lines[0]])[0].kind,'other');
+ const i={id:'a',source:'qbo',status:'complete',report_as_of:'2026-12-10',report_kind:'open_invoices',report_scope:'full'},v={...i,id:'v',report_kind:'invoice_verification',report_as_of:'2026-12-09'};
+ const evidence={import_id:'a',invoice_number:'123456',customer_name:'Test',transaction_date:'2026-11-01',transaction_type:'invoice',open_balance:50,balance_present:true};
+ assert.deepEqual(P.compare(p,[i],[evidence]).map(x=>x.flag),['open','absent','unapplied']);
+ assert.equal(P.compare(p,[i],[{...evidence,customer_name:'Another'}])[0].flag,'identity');
+ assert.equal(P.compare(p,[{...i,report_as_of:'2026-12-07'}],[evidence])[0].flag,'stale');
+ assert.equal(P.compare(p,[i,v],[{...evidence,import_id:'v'}])[0].flag,'absent');
+ assert.equal(P.compare(p,[i,v],[{...evidence,import_id:'v',open_balance:0}])[0].flag,'zero');
+ assert.equal(P.compare(p,[i],[{...evidence,balance_present:false}])[0].balance,null);
+});

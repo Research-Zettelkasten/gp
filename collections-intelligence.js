@@ -74,7 +74,20 @@ function parseReport(source,input){
   row.days_past_due=source==='qbo'?(parseInt(pick(r,['past due','days past due']),10)||0):null;
   result.rows.push(row);
  }
- return finish(result);
+ finish(result);
+ if(source==='qbo' && result.report_kind==='open_invoices' && preamble.some(v=>/a\/r aging detail/i.test(v))){
+  const totalRow=rows.slice(hi+1).find(r=>String(r[0]).trim().toLowerCase()==='total'&&!pick(r,['transaction type']));
+  const printed=totalRow?amount(pick(totalRow,['open balance'])):null;
+  const allBalances=result.rows.every(r=>r.raw.balance_present);
+  const total=result.rows.reduce((sum,r)=>sum+Math.round(r.open_balance*100),0);
+  if(printed!==null && (!allBalances || Math.round(printed*100)!==total))throw Error('The imported open balances do not match the printed QBO total. Check the export before saving.');
+  if(printed!==null)result.printed_total=printed;
+  const labels=rows.slice(hi+1).filter(r=>!pick(r,['transaction type'])).map(r=>String(r[0]).trim().toLowerCase());
+  if(labels.some(label=>label.includes('days past due'))&&!labels.includes('current')){
+   result.warnings.push('This file shows past-due aging buckets only. Check whether Current and all customers were included in QBO before marking coverage complete.');
+  }
+ }
+ return result;
 }
 function makeRow(source,customer,invoice,type,day,due,original,balance,ix,raw){
  const key=type==='invoice'?(raw.customer_missing?`GQ|${C.num(invoice)}`:C.stableKey(source,customer,invoice,'invoice',day,original,'')):C.stableKey(source,customer,invoice,type,day,original,'')+`|ROW${ix+1}`;
@@ -89,6 +102,47 @@ function finish(result){
  if(result.rejected)throw Error(`${result.rejected} unrecognized transaction rows. Nothing was imported; use the original supported report.`);
  if(result.rows.length>20000)throw Error('Report exceeds 20,000 records.');
  return result;
+}
+function agingReports(imports){
+ return newest(imports).filter(i=>['qbo','mainstreet'].includes(i.source)&&kind(i)==='open_invoices');
+}
+function ledgerGroups(rows){
+ const totals=new Map();
+ for(const row of rows){
+  const type=row.transaction_type, group=totals.get(type)||{type,count:0,cents:0,unknown:0};
+  group.count++;
+  if((row.balance_present??row.raw?.balance_present)===false || row.open_balance==null)group.unknown++;
+  else group.cents+=Math.round(Number(row.open_balance)*100);
+  totals.set(type,group);
+ }
+ return [...totals.values()].sort((a,b)=>a.type==='invoice'?-1:b.type==='invoice'?1:a.type.localeCompare(b.type));
+}
+// Compare observed invoice rows. An omission contributes its last known balance only once.
+function missingInvoices(prior,current,cases,imports,baseline){
+ const invoice=r=>r.transaction_type==='invoice'&&r.case_key;
+ const before=prior.filter(invoice), after=current.filter(invoice);
+ const byKey=new Set(after.map(r=>r.case_key));
+ const caseMap=new Map(cases.map(c=>[c.case_key,c])), byImport=new Map(imports.map(i=>[i.id,i]));
+ const alias=r=>r.customer_id&&r.transaction_date&&r.invoice_number?[r.customer_id,C.num(r.invoice_number),r.transaction_date].join('|'):null;
+ function aliases(rows){
+  const result=new Map();
+  for(const r of rows){const key=alias(r);if(key){const list=result.get(key)||[];list.push(r);result.set(key,list);}}
+  return result;
+ }
+ const priorAliases=aliases(before), currentAliases=aliases(after), missing=[];
+ for(const r of before){
+  if(Number(r.open_balance)<=0||byKey.has(r.case_key))continue;
+  const c=caseMap.get(r.case_key), key=alias(r), matches=currentAliases.get(key)||[];
+  const linked=c&&['manual','verified_alias'].includes(c.customer_link_method);
+  if(matches.length===1&&priorAliases.get(key).length===1&&(matches[0].customer_identity_verified||linked))continue;
+  const clearance=byImport.get(c?.cleared_import_id);
+  let outcome='Needs review';
+  if(c?.status==='reconciled' && c.confirmed_payment_as_of && c.confirmed_payment_as_of>=baseline.report_as_of)outcome='Payment confirmed';
+  else if(c?.status==='reconciled' && clearance?.source==='qbo' && kind(clearance)==='invoice_verification' && rank(clearance)>=rank(baseline))outcome='Verified zero and archived';
+  else if(c?.status==='reconciled')outcome='Previously reconciled';
+  missing.push({customer:r.customer_name,invoice:r.invoice_number,cents:Math.round(Number(r.open_balance)*100),outcome,caseId:c?.id});
+ }
+ return missing.sort((a,b)=>b.cents-a.cents||String(a.invoice).localeCompare(String(b.invoice)));
 }
 function evidenceIndex(imports,rows){const byImport=new Map(imports.map(i=>[i.id,i])),byCase=new Map(),byCustomerInvoice=new Map();for(const r of rows){if(r.transaction_type!=='invoice'||!r.case_key)continue;const i=byImport.get(r.import_id);if(!i||i.status!=='complete')continue;const value={...r,import:i},list=byCase.get(r.case_key)||[];list.push(value);byCase.set(r.case_key,list);if(r.customer_id&&r.invoice_number&&r.transaction_date){const key=[r.customer_id,C.num(r.invoice_number),r.transaction_date].join('|'),matches=byCustomerInvoice.get(key)||[];matches.push(value);byCustomerInvoice.set(key,matches);}}for(const map of [byCase,byCustomerInvoice])for(const list of map.values())list.sort((a,b)=>rank(b.import).localeCompare(rank(a.import)));return{byCase,byCustomerInvoice,byImport,imports:newest(imports)};}
 function assess(c,index,today){
@@ -142,5 +196,5 @@ function filterCase(c,a,f,today,userId){
  }
  return true;
 }
-return{date,amount,parseReport,rank,newest,kind,selectedImports,evidenceIndex,assess,filterCase};
+return{date,amount,parseReport,rank,newest,kind,selectedImports,agingReports,ledgerGroups,missingInvoices,evidenceIndex,assess,filterCase};
 });
