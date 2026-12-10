@@ -104,3 +104,18 @@ test('report evidence separates a reduced balance and a specifically linked QBO 
  assert.match(P.compareReceipts([f],[{...receipts[0],customer:'Someone else'}])[0].receipt,/No matching/);
  assert.ok(P.receiptTitle(report));assert.throws(()=>I.parseReport('qbo',report));
 });
+test('grouped QBO export retains blank amounts, finance-charge references and split checks as review evidence',()=>{
+ const P=require('../collections-payments'),r=P.parseQbo([
+  ['Invoices and Received Payments'],['January 1-December 10, 2026'],['','Date','Transaction type','Memo/Description','Transaction number','Amount'],
+  ['Example Customer'],['','12/02/2026','Payment','','',''],['','12/05/2026','Payment','','123 001234','90'],
+  ['','10/01/2026','Invoice','','INV0113444','50'],['','10/20/2026','Invoice','Finance charge for Invoice 113444','8','2']
+ ]);
+ assert.equal(r.length,4);assert.equal(r[0].amount,null);assert.equal(r[0].reportPeriod,'January 1-December 10, 2026');
+ const base={customer:'Example Customer',day:'2026-12-04',master:'m1',masterAmount:90,kind:'invoice',reference:'001234',invoiceDay:'2026-10-01'};
+ const results=P.compareReceipts([{...base,invoice:'113444',amount:50},{...base,invoice:'113445',amount:40}],r);
+ for(const x of results){assert.match(x.receipt,/Possible/);assert.match(x.receiptDetail,/master check total/);}
+ assert.match(results[0].receiptDetail,/finance-charge memo/);assert.match(results[0].receiptDetail,/invoice date/);
+ assert.doesNotMatch(results[1].receiptDetail,/finance-charge/);
+ const explicit={kind:'payment',customer:base.customer,day:base.day,invoice:'113444',applied:50,reference:base.reference,amount:50};
+ const ambiguous=P.compareReceipts([results[0],results[0]],[explicit]);assert.match(ambiguous[0].receipt,/several Mainstreet/);
+});
