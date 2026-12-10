@@ -218,3 +218,27 @@ select set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333'
 select pg_temp.expect_error(format('select public.gp_collection_review_account(%L,%L,%L,null,gen_random_uuid())',:'case_id','note','Private'),'Collections permission');
 select pg_temp.check_that((select count(*)=0 from public.gp_collection_account_review_state),'account history respects Collections permission');
 rollback;
+
+\ir ../supabase/migrations/20261210183000_collection_queue_evidence.sql
+begin;
+select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
+set role authenticated;
+select pg_temp.check_that((select count(*)=1 from public.gp_collection_queue_evidence where import_id=:'verification_id' and balance_present='true'::jsonb),'keeps matched verification');
+select pg_temp.check_that((select count(*)=1 from public.gp_collection_queue_evidence where import_id=:'alias_verification_id'),'keeps verified aliases');
+select pg_temp.check_that((select count(*)=2 and sum(open_balance)=0 from public.gp_collection_queue_evidence where import_id=:'positive_id'),'retains entire aging ledger including negative payment');
+select public.gp_collections_begin_snapshot('qbo','no-case.csv',current_date,'invoice_verification','partial',repeat('7',64),1) as unmatched_import \gset
+insert into public.collection_source_rows(import_id,source,external_key,case_key,customer_name,normalized_customer,invoice_number,transaction_type,transaction_date,open_balance,raw)
+values(:'unmatched_import','qbo','INV|NO CASE|909','INV|NO CASE|909','No Case','NO CASE','909','invoice','2026-01-01',0,'{"balance_present":true}');
+-- Historical uploaded evidence can predate the current case roster.
+reset role;
+update public.collection_imports set status='complete',completed_at=now(),row_count=1 where id=:'unmatched_import';
+set role authenticated;
+select pg_temp.check_that((select count(*)=0 from public.gp_collection_queue_evidence where import_id=:'unmatched_import'),'omits unrelated verification invoice from queue');
+select pg_temp.check_that((select count(*)=1 from public.collection_source_rows where import_id=:'unmatched_import'),'full payment evidence is available');
+reset role;
+insert into public.collection_cases(case_key,customer_name,normalized_customer,invoice_number)
+values('INV|NO CASE|909','No Case','NO CASE','909');
+set role authenticated;
+select pg_temp.check_that((select count(*)=1 from public.gp_collection_queue_evidence where import_id=:'unmatched_import'),'historical evidence appears immediately when the case is tracked');
+select pg_temp.check_that(not has_table_privilege('anon','public.gp_collection_queue_evidence','select'),'anonymous access denied');
+rollback;

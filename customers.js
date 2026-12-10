@@ -9,9 +9,9 @@ const hasQuotes=()=>customerState.profile?.perm_admin||customerState.profile?.pe
 function customerMessage(text,error=false){for(const id of ['customerMessage',...(customerState.current||!$('customerOverlay').classList.contains('hidden')?['customerDialogMessage']:[])]){$(id).textContent=text||'';$(id).classList.toggle('error',error);}}
 async function readAll(query,max=50000){let rows=[];for(let start=0;start<max;start+=500){const r=await query.range(start,start+499);if(r.error)throw r.error;rows.push(...(r.data||[]));if((r.data||[]).length<500)return rows;}throw Error('This result exceeds the supported loading limit. Narrow the record scope before continuing.');}
 async function loadCustomers(){
- const rows=await readAll(customerState.client.from('gp_customer_directory').select('*').order('display_name'));
+ const rows=await GP.fetchAllRows(customerState.client.from('gp_customer_directory').select('*').order('display_name').order('id'),1000,50000);
  customerState.customers=rows;renderCustomers();
- if(customerState.profile.perm_admin)await loadImportHistory();
+ if(customerState.profile.perm_admin&&$('directoryImportPanel').open)await loadImportHistory();
 }
 function currentFilters(){return{search:$('directorySearch').value,status:$('directoryStatus').value,category:$('directoryCategory').value,activity:$('directoryActivity').value};}
 function filteredCustomers(){const f=currentFilters();return customerState.customers.filter(c=>K.filterCustomer(c,f));}
@@ -75,6 +75,7 @@ async function loadImportHistory(){const r=await customerState.client.from('gp_c
  $('unlinkedRecords').innerHTML=[...(cases.data||[]).map(c=>`<p>Collection case: ${esc(c.customer_name)} · ${esc(c.invoice_number||'')}<code>${esc(c.id)}</code>${c.legacy_unmatched?'Match its GlassQuest customer in Collections first.':''}</p>`),...(quotes.data||[]).map(q=>`<p>Quote: ${esc(q.customer_name)}<code>${esc(q.quote_number)}</code></p>`),...(notes.data||[]).map(n=>`<p>Account note: ${esc(n.customer_name)} · ${esc(n.subject)}<code>${esc(n.id)}</code></p>`)].join('')||'<p>No unlinked records in the first 100 of each source type.</p>';
 }
 function bindCustomers(){
+ $('directoryImportPanel').addEventListener('toggle',()=>{if($('directoryImportPanel').open&&customerState.profile?.perm_admin)loadImportHistory().catch(e=>customerMessage(e.message,true));});
  $('signOut').onclick=()=>GP.signOut(customerState.client);$('refreshCustomers').onclick=()=>loadCustomers().catch(e=>customerMessage(e.message,true));$('newCustomer').onclick=()=>openCustomer(null);$('closeCustomer').onclick=closeCustomer;$('customerOverlay').onclick=e=>{if(e.target===$('customerOverlay'))closeCustomer();};
  document.querySelectorAll('[data-customer-tab]').forEach(b=>b.onclick=()=>switchCustomerTab(b.dataset.customerTab));
  ['directorySearch','directoryStatus','directoryCategory','directoryActivity'].forEach(id=>$(id).addEventListener(id==='directorySearch'?'input':'change',()=>{customerState.shown=60;renderCustomers();}));$('moreCustomers').onclick=()=>{customerState.shown+=60;renderCustomers();};
@@ -93,9 +94,9 @@ function bindCustomers(){
 }
 async function bootCustomers(){bindCustomers();try{
  if(!window.supabase?.createClient)throw Error('Supabase library did not load.');customerState.client=window.supabase.createClient('https://ohddwksazinynqlynycm.supabase.co','sb_publishable_9x19th40YQMjftz2HgbH5Q_rDS4Fw2j');window.supabaseClient=customerState.client;
- const profile=await GP.requireAuth(customerState.client,'customers');if(!profile)return;customerState.profile=profile;customerState.staff=await GP.employeeDirectory(customerState.client);$('activeUserName').textContent=profile.employee_name;
+ const profile=await GP.requireAuth(customerState.client,'customers');if(!profile)return;customerState.profile=profile;$('activeUserName').textContent=profile.employee_name;
  document.querySelectorAll('.admin-only').forEach(el=>el.classList.toggle('hidden',!profile.perm_admin));
  $('noteScope').innerHTML='<option value="shared">Shared with customer-facing staff</option>'+(hasCollections()?'<option value="collections">Collections team only</option>':'')+(hasQuotes()?'<option value="quotes">Quote team only</option>':'')+(profile.perm_admin?'<option value="admin">Administrators only</option>':'');
- await loadCustomers();customerMessage('');const id=new URLSearchParams(location.search).get('customer');if(id){const c=customerState.customers.find(c=>c.id===id);if(c)await openCustomer(c);else customerMessage('That customer is not available to this account.',true);}
+ await Promise.all([loadCustomers(),GP.employeeDirectory(customerState.client).then(staff=>{customerState.staff=staff;})]);customerMessage('');const id=new URLSearchParams(location.search).get('customer');if(id){const c=customerState.customers.find(c=>c.id===id);if(c)await openCustomer(c);else customerMessage('That customer is not available to this account.',true);}
  }catch(e){customerMessage(e.code==='42P01'||e.code==='PGRST205'?'Install the customer registry SQL migration in Supabase before opening this workspace.':e.message||'Customer directory could not be loaded.',true);}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bootCustomers);else bootCustomers();

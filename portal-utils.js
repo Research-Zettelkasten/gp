@@ -143,11 +143,10 @@
   };
 
   let profileAccessChannel = null;
-  const watchProfileAccess = async client => {
+  const watchProfileAccess = async (client, verifiedUserId) => {
     if (!client?.auth || typeof window === "undefined") return null;
     try {
-      const { data } = await client.auth.getUser();
-      const uid = data?.user?.id;
+      const uid = verifiedUserId || (await client.auth.getUser()).data?.user?.id;
       if (!uid || !client.channel) return null;
       if (profileAccessChannel && client.removeChannel) {
         try { await client.removeChannel(profileAccessChannel); } catch (e) {}
@@ -192,7 +191,7 @@
     }
     applyNavPermissions(result.profile);
     window.GP_SIDEBAR?.onSignedIn?.(result.profile,client).catch(()=>{});
-    watchProfileAccess(client);
+    watchProfileAccess(client, result.user.id);
     return result.profile;
   };
 

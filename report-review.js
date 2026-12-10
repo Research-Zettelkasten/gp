@@ -96,16 +96,9 @@ window.GPReportReview = (() => {
         }
         const offset=page*pageSize;
         const tracked=['ar','jobs','conflicts'].includes(section);
-        const [result,remaining,confirmed]=await Promise.all([
-          q.order('priority').order('id').range(offset,offset+pageSize-1),
-          tracked?scoped('id',true).eq('outcome','pending'):null,
-          tracked?scoped('id',true).eq('outcome','verified'):null
-        ]);
-        const {data,count,error}=result;
+        const decision=status.value,closures=scope.value==='closures';
+        const {data,count,error}=await q.order('priority').order('id').range(offset,offset+pageSize-1);
         if(req!==sequence)return;if(error)throw error;
-        if(tracked)progress.textContent=remaining.error||confirmed.error?'Review counts unavailable.':scope.value==='closures'?
-          confirmed.count+' confirmed findings awaiting a payment decision':
-          'In this report view: '+remaining.count+' unreviewed · '+confirmed.count+' confirmed';
         if(count>0&&!data.length&&page>0){page=Math.floor((count-1)/pageSize);return load();}
         info.textContent=count ? (offset+1)+'–'+(offset+data.length)+' of '+count.toLocaleString()+' records' : 'No matching records.';
         visibleIds=data.map(r=>r.id);start.hidden=jobs||!tracked||!visibleIds.length;
@@ -119,7 +112,18 @@ window.GPReportReview = (() => {
           if(namedBalance!=null)value.append(el('small','QBO candidate'));
           row.append(id,who,finding,value,el('td',outcomes[r.outcome]||r.outcome));body.append(row);
         }
-        previous.disabled=page===0;next.disabled=offset+data.length>=count;return visibleIds;
+        previous.disabled=page===0;next.disabled=offset+data.length>=count;
+        if(tracked){
+          const total=outcome=>!term&&decision===outcome?{count}:scoped('id',true).eq('outcome',outcome);
+          const counts=closures?[total('verified')]:[total('pending'),total('verified')];
+          Promise.all(counts).then(results=>{
+            if(req!==sequence)return;
+            if(results.some(r=>r.error)){progress.textContent='Review counts unavailable.';return;}
+            progress.textContent=closures?results[0].count+' confirmed findings awaiting a payment decision':
+              'In this report view: '+results[0].count+' unreviewed · '+results[1].count+' confirmed';
+          }).catch(()=>{if(req===sequence)progress.textContent='Review counts unavailable.';});
+        }
+        return visibleIds;
       } catch(e){if(req===sequence)info.textContent=e.message||'Could not load report evidence. Use Refresh to try again.';}
     }
     async function openItem(id,trigger) {

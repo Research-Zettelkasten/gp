@@ -13,10 +13,10 @@ const UploadReview=(()=>{
   const latest=(state.reviewEvidence||[]).filter(r=>r.import_id===report.id);
   if(latest.length===Number(report.row_count))return latest;
   if(cache.has(report.id))return cache.get(report.id);
-  const rows=await fetchAll(supabaseClient.from('collection_source_rows').select(queueEvidenceFields).eq('import_id',report.id).order('id'),500,20500);
+  const rows=await fetchAll(supabaseClient.from('collection_source_rows').select(queueEvidenceFields).eq('import_id',report.id).order('id'),1000,180000);
   if(rows.length!==Number(report.row_count))throw Error('The saved snapshot row count could not be verified.');
-  if(cache.size>=4)cache.delete(cache.keys().next().value);
-  cache.set(report.id,rows);return rows;
+  if(cache.size>=4)cache.delete(cache.keys().next().value);cache.set(report.id,rows);
+  return rows;
  }
  async function showAging(){
   const token=++agingRequest,reports=I.agingReports(state.imports),status=$('comparisonStatus'),output=$('comparisonResults');
@@ -66,14 +66,15 @@ const UploadReview=(()=>{
    const report=ms.find(r=>r.id===selectedPayment)||ms[0];selectedPayment=report?.id||'';
    options($('paymentReport'),ms.map(r=>[r.id,r.file_name+' · '+relative(r.saved_at)]),selectedPayment);
    if(!report){status.textContent='Choose an AR Payments report to compare its invoice allocations with QBO.';return;}
-   const {data,error}=await supabaseClient.from('collection_payment_reports').select('details').eq('id',report.id).single();
-   if(token!==paymentRequest)return;if(error)throw error;
    const sources=I.selectedImports(state.imports).filter(i=>i.source==='qbo'&&['open_invoices','invoice_verification'].includes(i.report_kind));
-   const compared=P.compare(data.details,sources,state.reviewEvidence||[]);
+   const details=id=>supabaseClient.from('collection_payment_reports').select('details').eq('id',id).single();
+   const [main,stored,evidence]=await Promise.all([
+    details(report.id),receipt?details(receipt.id):null,Promise.all(sources.map(s=>s.report_kind==='invoice_verification'?reportRows(s):state.reviewEvidence.filter(r=>r.import_id===s.id)))
+   ]);
+   if(token!==paymentRequest)return;if(main.error)throw main.error;if(stored?.error)throw stored.error;
+   const data=main.data,compared=P.compare(data.details,sources,evidence.flat());
    let receiptSummary='';
    if(receipt){
-    const stored=await supabaseClient.from('collection_payment_reports').select('details').eq('id',receipt.id).single();
-    if(token!==paymentRequest)return;if(stored.error)throw stored.error;
     const records=stored.data.details,payments=records.filter(r=>!r.kind||r.kind==='payment');
     findings=P.compareReceipts(compared,records);
     const days=data.details.map(r=>r.day).sort(),inPeriod=payments.filter(r=>r.day>=days[0]&&r.day<=days.at(-1));
