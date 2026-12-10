@@ -15,39 +15,17 @@
   
 
   <!-- Tailwind CSS, PapaParse, Lucide Icons, Supabase & Fonts -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="quotes-utilities.css?v=20261210ops">
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <script defer src="https://unpkg.com/lucide@latest"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', 'system-ui', 'sans-serif'],
-            mono: ['JetBrains Mono', 'monospace'],
-          },
-          colors: {
-            glasspro: {
-              obsidian: '#06101E',
-              navy: '#0B1F3A',
-              slate: '#1e293b',
-              red: '#dc2626',
-              darkred: '#991b1b',
-              accent: '#ef4444',
-              light: '#f4f7fb'
-            }
-          }
-        }
-      }
-    }
-  </script>
 
   <style>
+    #quotePager[hidden] { display:none; }
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
       background-color: #F4F7FB;
@@ -149,7 +127,7 @@
 <script src="gp-sidebar.js?v=20261123e" defer></script>
 <script>try {document.documentElement.dataset.gpTheme=localStorage.getItem('gp2_theme_default')==='dark'?'dark':'light';} catch(e) {}</script>
 <link rel="stylesheet" href="gp-ux.css?v=20261123b">
-<script src="gp-ux.js?v=20261202help" defer></script>
+<script src="gp-ux.js?v=20261210ops" defer></script>
 <link rel="stylesheet" href="gp-theme.css?v=20261123b">
 <link rel="stylesheet" href="gp-operations.css?v=1">
 <link rel="icon" type="image/png" href="icons/glasspro-192.png?v=2">
@@ -382,6 +360,11 @@
             <tbody id="quoteTableBody" class="divide-y divide-slate-200 text-sm bg-white"></tbody>
           </table>
         </div>
+        <nav id="quotePager" aria-label="Quote result pages" class="gp-operations-controls px-4 py-3" hidden>
+          <button type="button" id="quotePrev">Previous 50</button>
+          <span id="quotePageRange" role="status"></span>
+          <button type="button" id="quoteNext">Next 50</button>
+        </nav>
       </div>
     </section>
 
@@ -1287,22 +1270,7 @@
       competitorsState = savedCompetitors ? JSON.parse(savedCompetitors) : JSON.parse(JSON.stringify(INITIAL_COMPETITORS));
       try{exemptedCustomerNames=new Set(savedExemptions?JSON.parse(savedExemptions):[]);}catch(e){exemptedCustomerNames=new Set();}
 
-      if (isCloudConnected) {
-        try {
-          const cRes = await supabaseClient.from("quote_competitors").select("*").order("name", { ascending: true });
-          if (!cRes.error && cRes.data && cRes.data.length > 0) {
-            competitorsState = cRes.data.map(c => ({id:c.id,name:c.name,specialty:c.specialty||"Auto & Flat",active:c.active!==false}));
-          } else if (!cRes.error && competitorsState.length > 0 && activePortalUser?.perm_admin) {
-            const seedRows = competitorsState.map(c => ({name:c.name,specialty:c.specialty||"Auto & Flat",active:c.active!==false}));
-            const seeded = await supabaseClient.from("quote_competitors").upsert(seedRows,{onConflict:"name"}).select("*");
-            if(!seeded.error && seeded.data?.length) competitorsState = seeded.data.map(c => ({id:c.id,name:c.name,specialty:c.specialty||"Auto & Flat",active:c.active!==false}));
-          }
-
-          const exRes=await supabaseClient.from("quote_customer_exemptions").select("normalized_customer_name");
-          if(!exRes.error&&Array.isArray(exRes.data)){exemptedCustomerNames=new Set(exRes.data.map(r=>String(r.normalized_customer_name||"")).filter(Boolean));localStorage.setItem("glasspro_quote_exemptions_v1",JSON.stringify([...exemptedCustomerNames]));}
-        } catch (e) {document.getElementById('quoteSyncStatus').textContent='Load failed: '+(e.message||'connection error')+'. Use Refresh quotes to retry.';showToast('Current quote records could not be loaded. '+(e.message||''),'warning');}
-      }
-      await refreshQuoteRecords(false);
+      const loaded=await refreshQuoteRecords(false,loadQuoteSettings());
       const extraFilters = ["callbackSort","callbackDue","callbackChannel","callbackFrom","callbackThrough","callbackMinimum"];
       document.getElementById("callbackFilters").addEventListener("input",renderBoardTable);
       document.getElementById("callbackResetFilters").onclick = () => {
@@ -1315,10 +1283,28 @@
       };
       document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!quoteImportBusy)void refreshQuoteRecords(false);});
       window.setInterval(()=>{if(!document.hidden&&!quoteImportBusy)void refreshQuoteRecords(false);},60000);
-      refreshAllViews();
+      if(!loaded)refreshAllViews();
       startQuoteRealtimeSync();
-      lucide.createIcons();
       const requestedQuote=new URLSearchParams(location.search).get("quote");if(requestedQuote&&/^\d+$/.test(requestedQuote))openCallbackModal(Number(requestedQuote));
+    }
+
+    async function loadQuoteSettings(){
+      if (!isCloudConnected) return;
+      try {
+        const [cRes,exRes]=await Promise.all([
+          supabaseClient.from("quote_competitors").select("*").order("name",{ascending:true}),
+          supabaseClient.from("quote_customer_exemptions").select("normalized_customer_name")
+        ]);
+        if (!cRes.error && cRes.data && cRes.data.length > 0) {
+          competitorsState = cRes.data.map(c => ({id:c.id,name:c.name,specialty:c.specialty||"Auto & Flat",active:c.active!==false}));
+        } else if (!cRes.error && competitorsState.length > 0 && activePortalUser?.perm_admin) {
+          const seedRows = competitorsState.map(c => ({name:c.name,specialty:c.specialty||"Auto & Flat",active:c.active!==false}));
+          const seeded = await supabaseClient.from("quote_competitors").upsert(seedRows,{onConflict:"name"}).select("*");
+          if(!seeded.error && seeded.data?.length) competitorsState = seeded.data.map(c => ({id:c.id,name:c.name,specialty:c.specialty||"Auto & Flat",active:c.active!==false}));
+        }
+
+        if(!exRes.error&&Array.isArray(exRes.data)){exemptedCustomerNames=new Set(exRes.data.map(r=>String(r.normalized_customer_name||"")).filter(Boolean));localStorage.setItem("glasspro_quote_exemptions_v1",JSON.stringify([...exemptedCustomerNames]));}
+      } catch (e) {document.getElementById('quoteSyncStatus').textContent='Load failed: '+(e.message||'connection error')+'. Use Refresh quotes to retry.';showToast('Current quote records could not be loaded. '+(e.message||''),'warning');}
     }
 
     async function addCompetitorCloud(name,specialty,active=true){
@@ -1467,15 +1453,24 @@
     // =======================================================================
     // RENDER CALL-BACK BOARD
     // =======================================================================
+    const boardPageSize=50;
+    let boardPage=0,boardQuery='';
+    function changeBoardPage(step){
+      boardPage+=step;renderBoardTable();
+      document.getElementById('quoteTableBody').querySelector('button')?.focus();
+    }
+    document.getElementById('quotePrev').onclick=()=>changeBoardPage(-1);
+    document.getElementById('quoteNext').onclick=()=>changeBoardPage(1);
     function renderBoardTable() {
       const tbody = document.getElementById("quoteTableBody");
       const todayStr = GP.localDate();
       const field = id => document.getElementById(id).value;
-      const ranked = GP_CALLBACKS.select(quotesState, {
+      const filters = {
         module:currentModuleFilter, csr:field("boardCsrFilter"), status:field("boardStatusFilter"),
         search:field("boardSearchInput"), sort:field("callbackSort"), due:field("callbackDue"),
         contact:field("callbackChannel"), from:field("callbackFrom"), to:field("callbackThrough"), min:field("callbackMinimum")
-      }, todayStr);
+      };
+      const ranked=GP_CALLBACKS.select(quotesState,filters,todayStr);
       const matchFilter=field('boardInvoiceFilter');
       const matchesFor=q=>invoiceMatchMap.get(String(q.quote_number))||[];
       const filtered = ranked.map(row => row.quote).filter(q=>{
@@ -1484,6 +1479,14 @@
         if(matchFilter==='possible')return candidates.length>0;
         return candidates.some(r=>matchFilter==='exact'?Number(r.difference)===0:Number(r.difference)>0);
       });
+      const query=JSON.stringify([filters,matchFilter]);
+      if(query!==boardQuery){boardQuery=query;boardPage=0;}
+      boardPage=Math.max(0,Math.min(boardPage,Math.ceil(filtered.length/boardPageSize)-1));
+      const start=boardPage*boardPageSize,shown=filtered.slice(start,start+boardPageSize);
+      document.getElementById('quotePager').hidden=filtered.length<=boardPageSize;
+      document.getElementById('quotePrev').disabled=boardPage===0;
+      document.getElementById('quoteNext').disabled=start+shown.length>=filtered.length;
+      document.getElementById('quotePageRange').textContent=filtered.length?(start+1)+'–'+(start+shown.length)+' of '+filtered.length:'';
       const reasonFor = new Map(ranked.map(row => [row.quote.quote_number,row.reason]));
       document.getElementById("callbackFilterCount").textContent = `${filtered.length} of ${quotesState.length} quotes · Priority uses due date, contact attempts and contact details.`;
       const matchingStatus=invoiceCheckState==='error'?'Invoice check unavailable. Use Refresh quotes to retry.':
@@ -1497,7 +1500,7 @@
         return;
       }
 
-      tbody.innerHTML = filtered.map(q => {
+      tbody.innerHTML = shown.map(q => {
         const isZeroTotal = !q.total || Number(q.total) === 0;
         const partSummary = getPrimaryPartSummary(q);
         const candidates=matchesFor(q);
@@ -2351,14 +2354,17 @@
       document.getElementById("csvUploadModal").classList.add("hidden");
     }
 
-    async function refreshQuoteRecords(notify=false) {
+    async function refreshQuoteRecords(notify=false,settingsReady=null) {
       if(quoteRefreshPromise)return quoteRefreshPromise;
       quoteRefreshPromise=(async()=>{
         const status=document.getElementById('quoteSyncStatus');status.textContent='Loading current quote records…';
         document.getElementById('refreshQuotesButton').disabled=true;
         try{
           if(!isCloudConnected)throw Error('Supabase is unavailable');
-          const rows=await GP.fetchAllRows(supabaseClient.from('outstanding_quotes').select('*').order('quote_number',{ascending:false}));
+          const [rows]=await Promise.all([
+            GP.fetchAllRows(supabaseClient.from('outstanding_quotes').select('*').order('quote_number',{ascending:false}),1000),
+            settingsReady
+          ]);
           quotesState=rows.map(quoteFromCloudRow);scheduleInvoiceCheck();refreshAllViews();status.textContent=`${rows.length.toLocaleString()} records loaded · refreshed ${new Date().toLocaleTimeString()} · refreshes while this tab is visible`;
           if(notify)showToast('Quote records refreshed.','success');return true;
         }catch(e){status.textContent='Refresh failed: '+(e.message||'connection error')+'. Previously loaded records are retained.';if(notify)showToast(status.textContent,'warning');return false;}

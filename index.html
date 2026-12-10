@@ -215,11 +215,11 @@
 <script src="gp-sidebar.js?v=20261123e" defer></script>
 <script src="gp-lunch-core.js?v=20261112b"></script>
 <link rel="stylesheet" href="gp-lunch.css?v=20261112b">
-<script src="gp-employee-home.js?v=20261123b" defer></script>
+<script src="gp-employee-home.js?v=20261210ops" defer></script>
 <script>try {document.documentElement.dataset.gpTheme=localStorage.getItem('gp2_theme_default')==='dark'?'dark':'light';} catch(e) {}</script>
 <link rel="stylesheet" href="gp-ux.css?v=20261123b">
 <script src="gp-shift-history.js?v=20261202"></script>
-<script src="gp-ux.js?v=20261202help" defer></script>
+<script src="gp-ux.js?v=20261210ops" defer></script>
 <script src="gp-time-core.js?v=20261123b"></script>
 <script src="gp-clock-in-change.js?v=20261123e"></script>
 <link rel="stylesheet" href="gp-clock-in-change.css?v=20261124b">
@@ -591,7 +591,7 @@
       setAuthMessage("");
     };
 
-    async function finishAuthenticatedEntry() {
+    async function finishAuthenticatedEntry(openTimeClock=true) {
       const authState = await GP.getAuthProfile(supabaseClient);
       if (!authState.user) { GP.clearSensitiveLocalCache(); showAuthPane("pin"); return false; }
       if (!authState.profile) {
@@ -611,8 +611,11 @@
         showAuthPane("signIn");
         return false;
       }
-      await window.activateUserSession(authState.profile);
-      GP.watchProfileAccess(supabaseClient, authState.user.id);
+      if(openTimeClock){
+        GP.watchProfileAccess(supabaseClient,authState.user.id);
+        activeUser=authState.profile;
+        await openVerifiedTimeClock();
+      }
       return true;
     }
 
@@ -651,7 +654,7 @@
         }
         const { error } = await supabaseClient.auth.verifyOtp({ token_hash: result.token_hash, type:'magiclink' });
         if (error) return setAuthMessage('PIN verified, but sign-in could not be completed. Use email and password.');
-        if (await finishAuthenticatedEntry()) window.location.assign('home.html');
+        if (await finishAuthenticatedEntry(false)) window.location.assign('home.html');
       } catch (e) {
         setAuthMessage('PIN sign-in is unavailable right now. Use Email & Password.');
       } finally {
@@ -668,7 +671,7 @@
       try {
         const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
         if (error) return setAuthMessage(error.message || "Sign-in failed.");
-        if (await finishAuthenticatedEntry()) window.location.assign('home.html');
+        if (await finishAuthenticatedEntry(false)) window.location.assign('home.html');
       } catch (e) { setAuthMessage(e.message || "Sign-in failed."); }
       finally { btn.disabled = false; btn.textContent = "Sign In"; }
     };
@@ -703,7 +706,7 @@
         if (!data?.ok) return setAuthMessage(data?.message || "Profile claim failed.");
         document.getElementById("claimPin").value = "";
         setAuthMessage(data.message || "Profile claimed.", true);
-        if (await finishAuthenticatedEntry()) window.location.assign('home.html');
+        if (await finishAuthenticatedEntry(false)) window.location.assign('home.html');
       } catch (e) { setAuthMessage(e.message || "Profile claim failed."); }
     };
 
@@ -734,7 +737,7 @@
         document.getElementById("firstPersonalPassword").value = "";
         document.getElementById("confirmPersonalPassword").value = "";
         setAuthMessage("Personal password saved. You can enable Quick PIN in Account & PIN.",true);
-        if (await finishAuthenticatedEntry()) window.location.assign('home.html');
+        if (await finishAuthenticatedEntry(false)) window.location.assign('home.html');
       } catch(e) {setAuthMessage("Unable to finish setup: "+(e.message||e));}
       finally {btn.disabled = false;}
     };
@@ -747,7 +750,7 @@
         if (error) return setAuthMessage(error.message || "Password update failed.");
         document.getElementById("recoveryPassword").value = "";
         setAuthMessage("Password updated.", true);
-        if (await finishAuthenticatedEntry()) window.location.assign('home.html');
+        if (await finishAuthenticatedEntry(false)) window.location.assign('home.html');
       } catch (e) { setAuthMessage(e.message || "Password update failed."); }
     };
 
@@ -818,15 +821,9 @@
     }
 
     let employeeLunchRequests;
-    window.activateUserSession = async function(user) {
-      activeUser = await GP.refreshSessionUser(supabaseClient);
-      if (!activeUser) {
-        await GP.signOut(supabaseClient, null);
-        document.getElementById("loginScreen").classList.remove("hidden");
-        showAuthPane("pin");
-        setAuthMessage("Your authenticated employee profile could not be verified. Please sign in again.");
-        return;
-      }
+    window.activateUserSession = () => finishAuthenticatedEntry();
+    async function openVerifiedTimeClock() {
+      if(!activeUser)return;
       GP.applyNavPermissions(activeUser);
       window.GP_UX?.onSignedIn?.(activeUser,supabaseClient);
 
@@ -868,11 +865,8 @@
       switchTimeTab('timeLivePane', document.getElementById('timeSubBtnLive'));
 
       window.GP_CLOCK_IN?.mountEmployee?.({client:supabaseClient,user:activeUser});
-      await fetchTimeLogs();
-      await resumeClockState();
-      window.GP_HOME?.mount?.(activeUser,()=>timeLogs,supabaseClient);
-      window.GP_HOME?.render?.();
-    };
+      await Promise.all([resumeClockState(false),fetchTimeLogs()]);
+    }
 
     window.showCurrentSopModal = function(idx) { return window.showSopModal(activeUser?.department || "Operations", idx); };
 
@@ -1019,7 +1013,7 @@
       } catch (e) { return false; }
     }
 
-    async function restoreActiveTimeSession() {
+    async function restoreActiveTimeSession(refreshClosedHistory=true) {
       if (!activeUser || !isCloudConnected) return false;
       try {
         const row = await GP_CLOCK.readActive(supabaseClient, String(activeUser.auth_user_id));
@@ -1029,7 +1023,7 @@
           localStorage.removeItem(getClockKey());localStorage.removeItem(getClockLocKey());localStorage.removeItem(getClockCoordsKey());
           localStorage.removeItem('gp_clock_out_saved_'+activeUser.auth_user_id);
           activeLunchState=null;window.GP_CLOCK_IN?.setSession?.(null);window.GP_HOME?.updateData?.({session:null,shiftReady:true});
-          if(wasActive)await fetchTimeLogs();
+          if(wasActive&&refreshClosedHistory)await fetchTimeLogs();
           return true;
         }
         localStorage.setItem(getClockKey(),String(row.started_at_ms));
@@ -1088,9 +1082,10 @@
       }
     };
 
-    async function resumeClockState() {
+    async function resumeClockState(refreshClosedHistory=true) {
       if (!activeUser) return;
-      await restoreActiveTimeSession();
+      await restoreActiveTimeSession(refreshClosedHistory);
+      if (!activeUser) return;
       if (liveInterval) { clearInterval(liveInterval); liveInterval = null; }
       const savedStart = localStorage.getItem(getClockKey());
       const savedLoc = localStorage.getItem(getClockLocKey()) || "Location Not Recorded";

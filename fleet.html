@@ -113,7 +113,7 @@
 <script src="gp-sidebar.js?v=20261123e" defer></script>
 <script>try {document.documentElement.dataset.gpTheme=localStorage.getItem('gp2_theme_default')==='dark'?'dark':'light';} catch(e) {}</script>
 <link rel="stylesheet" href="gp-ux.css?v=20261123b">
-<script src="gp-ux.js?v=20261202help" defer></script>
+<script src="gp-ux.js?v=20261210ops" defer></script>
 <link rel="stylesheet" href="gp-theme.css?v=20261123b">
 <link rel="stylesheet" href="gp-operations.css?v=1">
 <script src="gp-fleet-records.js?v=1"></script>
@@ -233,6 +233,8 @@
     <div id="historyPane" class="hidden no-print">
       <div class="card">
         <div class="card-title">Fleet Inspection History</div>
+        <button type="button" class="btn-outline" id="refreshInspectionHistory">Refresh history</button>
+        <span id="inspectionHistoryStatus" role="status"></span>
         <div class="table-wrap">
           <table>
             <thead>
@@ -399,7 +401,7 @@
     let activeUser = null;
     let garageList = [...DEFAULT_GARAGE];
     let usersList = [];
-    let vehicleLogs = [];
+    let vehicleLogs = [], fleetRequest=0, historyRequest=0;
     let checklistAnswers = {};
 
     function showToast(msg) {
@@ -413,6 +415,7 @@
     window.logoutPortal = async function() { await GP.signOut(supabaseClient); };
 
     window.switchFleetTab = function(paneId, btn) {
+      const openingHistory=paneId==="historyPane"&&document.getElementById("historyPane").classList.contains("hidden");
       document.getElementById("inspectPane").classList.add("hidden");
       document.getElementById("historyPane").classList.add("hidden");
       document.getElementById("garagePane").classList.add("hidden");
@@ -420,6 +423,7 @@
       document.getElementById(paneId).classList.remove("hidden");
       document.querySelectorAll(".sub-btn").forEach(b => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
+      if(openingHistory&&fleetRequest)void loadInspectionHistory();
     };
 
     function renderChecklistUI() {
@@ -545,8 +549,10 @@
         if (result.error) throw result.error;
         if (!result.data?.id) throw new Error("Supabase did not confirm the inspection.");
         Object.assign(record, result.data);
-        vehicleLogs.unshift(record);
-        localStorage.setItem("gp_vehicle_logs", JSON.stringify(vehicleLogs));
+        try{
+          const saved=JSON.parse(localStorage.getItem("gp_vehicle_logs")||"[]");
+          localStorage.setItem("gp_vehicle_logs",JSON.stringify([record,...saved.filter(v=>v.id!==record.id)]));
+        }catch{}
         // The existing database inspection trigger updates/inserts the Fleet
         // Garage vehicle, including status, mileage and inspection date.
       } catch (e) {
@@ -562,25 +568,25 @@
     };
 
     async function loadFleetData() {
-      const savedG = localStorage.getItem("gp_fleet_garage");
-      if (savedG) garageList = JSON.parse(savedG);
-      usersList = JSON.parse(localStorage.getItem("gp_app_users") || "[]");
-      vehicleLogs = JSON.parse(localStorage.getItem("gp_vehicle_logs") || "[]");
-
-      if (isCloudConnected) {
-        try {
-          usersList = await GP.employeeDirectory(supabaseClient);
-          const gRes = { data: await GP.fetchAllRows(supabaseClient.from("fleet_vehicles").select("*").order("id", { ascending: true })) };
-          if (gRes.data) {
-            garageList = gRes.data;
-            localStorage.setItem("gp_fleet_garage", JSON.stringify(garageList));
-          }
-          const vRes = { data: await GP.fetchAllRows(supabaseClient.from("vehicle_inspections").select("*").order("id", { ascending: false })) };
-          if (vRes.data) {
-            vehicleLogs = vRes.data;
-            localStorage.setItem("gp_vehicle_logs", JSON.stringify(vehicleLogs));
-          }
-        } catch (e) { showToast("Fleet refresh failed. Showing the last available records."); }
+      const request=++fleetRequest;
+      if(!document.getElementById("historyPane").classList.contains("hidden"))void loadInspectionHistory();
+      if(isCloudConnected){
+        const [assets,staff]=await Promise.allSettled([
+          GP.fetchAllRows(supabaseClient.from("fleet_vehicles").select("*").order("id",{ascending:true}),1000),
+          GP.employeeDirectory(supabaseClient)
+        ]);
+        if(request!==fleetRequest)return;
+        if(staff.status==="fulfilled")usersList=staff.value;
+        if(assets.status==="fulfilled"){
+          garageList=assets.value;
+          try{localStorage.setItem("gp_fleet_garage",JSON.stringify(garageList));}catch{}
+        }else{
+          garageList=JSON.parse(localStorage.getItem("gp_fleet_garage")||"[]");
+          showToast("Fleet refresh failed. Showing the last available records.");
+        }
+      }else{
+        garageList=JSON.parse(localStorage.getItem("gp_fleet_garage")||"[]");
+        usersList=JSON.parse(localStorage.getItem("gp_app_users")||"[]");
       }
 
       const driverSelect = document.getElementById("garageAssignedEmp");
@@ -601,6 +607,24 @@
       if ([...sel.options].some(option => previousUnit && option.value === previousUnit)) sel.value = previousUnit;
       onSelectGarageVehicle();
 
+      renderFleetGarage();
+    }
+
+    async function loadInspectionHistory(){
+      const request=++historyRequest,status=document.getElementById("inspectionHistoryStatus");
+      status.textContent="Loading history…";
+      try{
+        if(!isCloudConnected)throw Error();
+        const rows=await GP.fetchAllRows(supabaseClient.from("vehicle_inspections").select("*").order("id",{ascending:false}),1000);
+        if(request!==historyRequest)return;
+        vehicleLogs=rows;
+        try{localStorage.setItem("gp_vehicle_logs",JSON.stringify(rows));}catch{}
+        status.textContent="";
+      }catch{
+        if(request!==historyRequest)return;
+        try{vehicleLogs=JSON.parse(localStorage.getItem("gp_vehicle_logs")||"[]");}catch{}
+        status.textContent="Could not refresh inspection history. Showing the last available records.";
+      }
       document.getElementById("employeeVehicleInfoTable").innerHTML = vehicleLogs.map((v, idx) => `
         <tr>
           <td>${GP.escapeHtml(v.inspection_date)}</td>
@@ -612,7 +636,6 @@
         </tr>
       `).join("") || `<tr><td colspan="6" style="text-align:center; color:var(--muted);">No vehicle inspections submitted yet.</td></tr>`;
 
-      renderFleetGarage();
     }
 
     function renderFleetGarage() {
@@ -857,6 +880,7 @@
         document.getElementById(id).addEventListener("input", renderFleetGarage);
       }
       document.getElementById("fleetRefresh").onclick = loadFleetData;
+      document.getElementById("refreshInspectionHistory").onclick=loadInspectionHistory;
       document.getElementById("fleetGarageTable").onclick = event => {
         const button = event.target.closest("[data-fleet-action]");
         if (!button) return;
