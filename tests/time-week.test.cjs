@@ -14,3 +14,15 @@ test('regular missed punches are due at 12:01 AM but default to previous-day 5 P
 test('only starts after 6 PM use the next-day 7:30 AM exception',()=>{assert.equal(T.policy(Date.parse('2026-11-19T18:00:00-05:00')).emergency,false);const p=T.policy(Date.parse('2026-11-19T18:00:01-05:00'));assert.equal(p.emergency,true);assert.equal(p.dueAt,p.endAt);assert.equal(new Date(p.dueAt).toISOString(),'2026-11-20T12:30:00.000Z');});
 test('emergency deadlines follow Eastern daylight saving changes',()=>{const fall=Date.parse('2026-10-31T19:00:00-04:00'),spring=Date.parse('2026-03-07T19:00:00-05:00');assert.equal((T.policy(fall).endAt-fall)/3600000,13.5);assert.equal((T.policy(spring).endAt-spring)/3600000,11.5);});
 test('review count is per shift and invalid hours cannot poison weekly totals',()=>{const s=T.summary([{auth_user_id:'one',work_date:'2026-11-18',decimal_hours:'8.13',clock_out_review_status:'pending',lunch_review_status:'pending'},{auth_user_id:'one',work_date:'2026-11-19',decimal_hours:'NaN'}],{auth_user_id:'one'},'2026-11-16');assert.equal(s.hours,8.13);assert.equal(s.review,1);});
+
+test('weekly paid seconds pause at lunch, resume precisely and respect an adjusted start or cutoff',()=>{
+ const start=Date.parse('2026-12-10T08:24:45-05:00'),out=start+3355*1000,back=out+1822*1000;
+ const lunch={lunch_out_at:new Date(out).toISOString()};
+ assert.equal(T.paidSeconds(lunch,start,out+49000),3355);
+ assert.equal(T.paidSeconds({...lunch,lunch_in_at:new Date(back).toISOString()},start,back+23000),3378);
+ assert.equal(T.paidSeconds(lunch,out+2000,back),0);
+ assert.equal(T.paidSeconds({break_minutes:10},start,start+660123),60);
+ assert.equal(T.paidSeconds({},start,start-1000),0);
+ assert.equal(T.duration(40*3600+13),'40:00:13');
+ assert.equal(T.duration(100*3600+75),'100:01:15');
+});

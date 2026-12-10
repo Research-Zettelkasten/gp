@@ -63,14 +63,14 @@
       });
     }
 
-    function refreshChoices() {
+    function refreshChoices(olderCards) {
       const me = getUser();
       if (!me) return;
       const selected = shift.value;
       const {live, cards} = getShifts();
       available = new Map();
       if (live?.started_at_ms) available.set('live:' + live.started_at_ms, live);
-      const saved = cards.filter(row => row.auth_user_id === me.auth_user_id && row.id != null)
+      const saved = (olderCards || cards).filter(row => row.auth_user_id === me.auth_user_id && row.id != null)
         .sort((a,b) => b.work_date.localeCompare(a.work_date) || Number(b.id) - Number(a.id));
       for (const row of saved) available.set('card:' + row.id, row);
       shift.replaceChildren();
@@ -113,10 +113,21 @@
       } finally { loading = false; }
     }
 
-    host.addEventListener('toggle', () => {
-      if (!host.open) return;
+    // Fetch the full employee list only when a correction needs older shifts.
+    let choicesVersion=0;
+    host.addEventListener('toggle', async () => {
+      const version=++choicesVersion,me=getUser();
+      if (!host.open||!me) return;
       refreshChoices();
       void loadHistory();
+      try {
+        const cards=await GP.fetchAllRows(client.from('time_logs')
+          .select('id,auth_user_id,work_date,clock_in,clock_out,lunch_out_at,lunch_in_at,lunch_out_time,lunch_in_time,break_minutes')
+          .eq('auth_user_id',me.auth_user_id).order('id',{ascending:false}));
+        if(host.open&&version===choicesVersion&&getUser()?.auth_user_id===me.auth_user_id)refreshChoices(cards);
+      }catch{
+        if(host.open&&version===choicesVersion)status.textContent='Earlier shifts could not be loaded. Reopen this section to retry.';
+      }
     });
     shift.addEventListener('change', fillTimes);
     form.addEventListener('submit', async event => {
@@ -150,7 +161,7 @@
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     host.querySelector('[data-lunch-request-timezone]').textContent = 'Enter dates and times in ' + timezone.replaceAll('_',' ') + '.';
     return {
-      reset() { host.open = false; revision++; available.clear(); form.reset(); shift.replaceChildren(); history.replaceChildren(); status.textContent = ''; shiftInfo.textContent = ''; }
+      reset() { host.open = false; revision++; choicesVersion++; available.clear(); form.reset(); shift.replaceChildren(); history.replaceChildren(); status.textContent = ''; shiftInfo.textContent = ''; }
     };
   }
 
