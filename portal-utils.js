@@ -114,18 +114,24 @@
   const getAuthProfile = async client => {
     if (!client?.auth) return { user: null, profile: null, error: new Error("Supabase Auth is unavailable") };
     try {
-      const userResult = await client.auth.getUser();
+      // The view is limited to auth.uid() and still uses app_users row policies.
+      const [userResult, ownRow] = await Promise.all([
+        client.auth.getUser(),
+        Promise.resolve(client.from('gp_my_portal_profile').select('*').maybeSingle()).catch(()=>({data:null}))
+      ]);
       const authUser = userResult?.data?.user || null;
       if (userResult?.error || !authUser) return { user: null, profile: null, error: userResult?.error || null };
 
-      const profileResult = await client
+      // Recheck by the verified ID if the account changed during the two reads,
+      // or if this client is connected to a database with the older schema.
+      const profileResult = ownRow.data?.auth_user_id===authUser.id && !ownRow.error ? ownRow : await client
         .from("app_users")
         .select("*")
         .eq("auth_user_id", authUser.id)
         .maybeSingle();
 
       if (profileResult.error) return { user: authUser, profile: null, error: profileResult.error };
-      const profile = profileResult.data ? storeSessionUser({ ...profileResult.data, auth_user_id: authUser.id, auth_email: profileResult.data.auth_email || authUser.email || "" }) : null;
+      const profile = profileResult.data?.auth_user_id===authUser.id ? storeSessionUser({ ...profileResult.data, auth_user_id: authUser.id, auth_email: profileResult.data.auth_email || authUser.email || "" }) : null;
       return { user: authUser, profile, error: null };
     } catch (error) {
       return { user: null, profile: null, error };

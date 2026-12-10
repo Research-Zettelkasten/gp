@@ -260,3 +260,19 @@ select pg_temp.check_that((select position->>'shown'='200' from public.gp_collec
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',true);
 select pg_temp.check_that(not exists(select 1 from public.gp_collection_review_bookmarks),'bookmark private to employee');
 rollback;
+
+\ir ../supabase/migrations/20261210210813_module_open_reads.sql
+begin;
+-- Production portal roles can read app_users under row-level policies.
+grant select on public.app_users to authenticated;
+select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
+set role authenticated;
+select pg_temp.check_that((select count(*)=1 and bool_and(auth_user_id=auth.uid()) from public.gp_my_portal_profile),'only own profile is visible');
+select pg_temp.check_that(not has_table_privilege('anon','public.gp_my_portal_profile','select') and not has_function_privilege('anon','public.gp_customer_directory_page(text,text,text,text,integer,integer)','execute') and not has_function_privilege('anon','public.gp_collection_queue_evidence_page(uuid[],bigint)','execute'),'module reads require authentication');
+with p as (select public.gp_customer_directory_page('','all','all','all',0,1) v)
+select pg_temp.check_that((select (v->>'total')::int=(select count(*) from public.gp_customer_directory) and (v->>'matching')::int=(select count(*) from public.gp_customer_directory where not archived) and jsonb_array_length(v->'rows')=1 from p),'totals include all customers when only one card is read');
+with p as (select public.gp_customer_directory_page('','all','all','all',1,1) v)
+select pg_temp.check_that((select v->'rows'->0->>'id'=(select id::text from public.gp_customer_directory where not archived order by display_name,id offset 1 limit 1) from p),'next page follows stable directory ordering');
+with p as (select public.gp_collection_queue_evidence_page(array[:'verification_id'::uuid,:'positive_id'::uuid],null) v)
+select pg_temp.check_that((select jsonb_array_length(v->'rows')=(select count(*) from public.gp_collection_queue_evidence where import_id in (:'verification_id',:'positive_id')) and v->>'next' is null from p),'existing uploads retain all permitted evidence');
+rollback;

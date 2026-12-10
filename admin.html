@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <script src="gp-theme-init.js?v=20261123b"></script>
-  <script src="portal-utils.js?v=20261210speed"></script>
+  <script src="portal-utils.js?v=20261210modules"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>GLASSPRO | Executive Management & MultiplyOS Hub</title>
@@ -1730,7 +1730,7 @@
       try{localStorage.setItem(getDashboardPrefsKey(),JSON.stringify({...prefs,locked:true}));}catch(err){console.warn("Unable to cache manager preferences",err);}
     }
     let dashboardLoadGeneration=0;
-    async function loadDashboardPreferences(){
+    async function loadDashboardPreferences(preferences){
       // Live clock updates, background visibility events, or a second browser tab
       // must never discard a manager's unsaved editing session.
       if(!dashboardPrefs.locked||dashboardSaveInFlight)return;
@@ -1744,9 +1744,9 @@
       setDashboardSaveState(local?"Saved layout loaded from this device":"Default workspace layout");
       if(!isCloudConnected||!activeUser?.auth_user_id){setDashboardSaveState("Cloud preferences unavailable — saving requires Supabase",true);return;}
       try{
-        const {data,error}=await supabaseClient.from("portal_preferences")
+        const {data,error}=await (preferences||supabaseClient.from("portal_preferences")
           .select("dashboard_prefs,updated_at")
-          .eq("auth_user_id",String(activeUser.auth_user_id)).maybeSingle();
+          .eq("auth_user_id",String(activeUser.auth_user_id)).maybeSingle());
         if(error)throw error;
         if(generation!==dashboardLoadGeneration||!dashboardPrefs.locked||dashboardSaveInFlight)return;
         if(data?.dashboard_prefs&&typeof data.dashboard_prefs==="object"&&Object.keys(data.dashboard_prefs).length){
@@ -3204,10 +3204,10 @@
       document.getElementById("activeUserName").textContent = `${activeUser.employee_name} (${activeUser.department})`;
       document.getElementById("activeUserTypeBadge").textContent = activeUser.employment_type || "Full-Time";
       GP.applyNavPermissions(activeUser);
-      window.GP_UX?.onSignedIn?.(activeUser,supabaseClient);
-      await loadDashboardPreferences();
-
-      await loadAdminData();
+      const preferences=Promise.resolve(supabaseClient.from('portal_preferences')
+        .select('ui_preferences,dashboard_prefs,updated_at').eq('auth_user_id',activeUser.auth_user_id).maybeSingle());
+      void window.GP_UX?.onSignedIn?.(activeUser,supabaseClient,preferences);
+      await Promise.all([loadDashboardPreferences(preferences),loadAdminData()]);
       window.GP_ACCOUNTING_BRIDGE?.mount?.({supabaseClient,activeUser});
       const hashPane = decodeURIComponent((window.location.hash||"").slice(1));
       const pane = VALID_ADMIN_PANES.has(hashPane) ? hashPane : (dashboardPrefs.defaultPane || "adminOverviewPane");
