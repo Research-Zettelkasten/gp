@@ -344,11 +344,17 @@ function renderCaseIntelligence(c){
  if(c.customer_id)$('caseIntelligence').innerHTML+=`<p><a class="col-customer-profile-link" href="customers.html?customer=${encodeURIComponent(c.customer_id)}">Open customer profile &amp; unified notes</a></p>`;
  $('legacyLinkForm').classList.toggle('hidden',!(c.legacy_unmatched&&!c.legacy_linked_to&&state.profile?.perm_admin));
  $('clearVerifiedForm').classList.toggle('hidden',a.category!=='verified');$('clearVerifiedNote').value='';
+ const insuranceFields=$('insuranceClearanceFields');
+ insuranceFields.disabled=!a.insurance;insuranceFields.classList.toggle('hidden',!a.insurance);
+ $('insurerRemittance').value='';$('insurerQboPosting').value='';
  $('legacyCustomer').value='';$('legacyLinkNote').value='';
  const candidates=state.cases.filter(t=>t.id!==c.id&&!t.legacy_unmatched&&!t.legacy_linked_to&&!t.glassquest_import_id).sort((a,b)=>Number(C.num(b.invoice_number)===C.num(c.invoice_number))-Number(C.num(a.invoice_number)===C.num(c.invoice_number))||a.customer_name.localeCompare(b.customer_name));
  $('legacyTarget').innerHTML='<option value="">Create a case for a verified customer below</option>'+candidates.map(t=>`<option value="${safe(t.id)}">${C.num(t.invoice_number)===C.num(c.invoice_number)?'Possible number match · ':''}${safe(t.customer_name)} · ${safe(t.invoice_number||'No invoice')}</option>`).join('');
 }
-async function saveVerified(e){e.preventDefault();if(!state.currentCase||state.busy)return;state.busy=true;const button=e.submitter;button.disabled=true;try{const {error}=await supabaseClient.rpc('gp_collections_clear_verified',{p_case_id:state.currentCase.id,p_note:$('clearVerifiedNote').value});if(error)throw error;closeCase();await loadAll();message('Verified settlement archived. Its records, evidence and notes remain searchable.');}catch(err){message(err.message||'Could not clear invoice.',true);}finally{state.busy=false;button.disabled=false;}}
+async function saveVerified(e){e.preventDefault();if(!state.currentCase||state.busy)return;state.busy=true;const button=e.submitter;button.disabled=true;try{const insurance=assessment(state.currentCase).insurance;
+ const args={p_case_id:state.currentCase.id,p_note:$('clearVerifiedNote').value};
+ if(insurance){args.p_remittance=$('insurerRemittance').value.trim();args.p_qbo_reference=$('insurerQboPosting').value.trim();}
+ const {error}=await supabaseClient.rpc(insurance?'gp_collections_clear_insurance':'gp_collections_clear_verified',args);if(error)throw error;closeCase();await loadAll();message('Verified settlement archived. Its records, evidence and notes remain searchable.');}catch(err){message(err.message||'Could not clear invoice.',true);}finally{state.busy=false;button.disabled=false;}}
 async function linkLegacy(e){e.preventDefault();if(!state.currentCase||state.busy)return;state.busy=true;const button=e.submitter;button.disabled=true;try{const {data:id,error}=await supabaseClient.rpc('gp_collections_link_quest',{p_legacy_id:state.currentCase.id,p_target_id:$('legacyTarget').value||null,p_customer:$('legacyCustomer').value||null,p_note:$('legacyLinkNote').value});if(error)throw error;closeCase();await loadAll();if(caseById(id))renderCase(caseById(id));message('Verified GlassQuest link saved. Original evidence and both case histories remain available in the notes registry.');}catch(err){message(err.message||'Could not link invoice.',true);}finally{state.busy=false;button.disabled=false;}}
 async function loadRegistry(){
  $('notesCount').textContent='Loading complete note history…';

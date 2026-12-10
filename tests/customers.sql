@@ -157,4 +157,20 @@ select pg_temp.check_that((select status='open' from public.collection_cases whe
 reset role;
 select 'PASS: customer identities, unified history, RLS, verified contacts, audited archival safeguards and positive-balance reopening';
 
+\ir ../supabase/migrations/20261210143000_collections_insurance_clearance.sql
+insert into public.collection_cases(case_key,customer_name,normalized_customer,invoice_number,invoice_date,mainstreet_balance,edi_status,status)
+ values('INV|EXAMPLE CUSTOMER|405','Example Customer','EXAMPLE CUSTOMER','405','2026-01-01',45,'Paid','open')
+ returning id as insurance_id \gset
+set role authenticated;
+select public.gp_collections_begin_snapshot('qbo','insurance.csv','2026-11-20','invoice_verification','partial',repeat('8',64),1) as insurance_import \gset
+insert into public.collection_source_rows(import_id,source,external_key,case_key,customer_name,normalized_customer,invoice_number,transaction_type,transaction_date,original_amount,open_balance,raw)
+ values(:'insurance_import','qbo','INV|EXAMPLE CUSTOMER|405','INV|EXAMPLE CUSTOMER|405','Example Customer','EXAMPLE CUSTOMER','405','invoice','2026-01-01',45,0,'{"balance_present":true}');
+select public.gp_collections_commit_snapshot(:'insurance_import');
+select pg_temp.check_that((select status='open' from public.collection_cases where id=:'insurance_id'),'zero QBO balance keeps insurance remittance in review');
+select pg_temp.expect_error(format('select public.gp_collections_clear_verified(%L,%L)',:'insurance_id','Zero checked'),'Verify the insurer');
+select pg_temp.expect_error(format('select public.gp_collections_clear_insurance(%L,%L,%L,%L)',:'insurance_id','Zero checked','EFT-45',''),'Verify the insurer');
+select public.gp_collections_clear_insurance(:'insurance_id','Confirmed carrier payment and posting','EFT-45','QBO-405');
+select pg_temp.check_that((select count(*)=1 from public.collection_actions where case_id=:'insurance_id' and details->>'qbo_posting_reference'='QBO-405' and details->>'insurance_remittance'='EFT-45'),'verified insurance references preserved');
+reset role;
+
 \ir report-payments.sql
