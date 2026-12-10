@@ -14,7 +14,7 @@ const mock=`(()=>{
  const profile={auth_user_id:uid,auth_email:'fixture@example.invalid',employee_name:'Fixture Admin',department:'Admin',active:true,perm_admin:true,perm_collections:true,perm_quotes:true};
  const imp=(id,source,kind,day)=>({id,source,report_kind:kind,report_scope:'full',report_as_of:day,status:'complete',completed_at:day+'T12:00:00Z',created_at:day+'T12:00:00Z',file_name:id+'.csv',row_count:1});
  const key='INV|EXAMPLE CUSTOMER|100',legacy='GQ|INV101';
- window.__tables={app_users:[profile],collection_imports:[imp('verify','qbo','invoice_verification','2026-11-18'),imp('open','qbo','open_invoices','2026-11-17'),imp('quest','glassquest','legacy_baseline','2026-11-01')],
+ window.__tables={app_users:[profile],collection_payment_reports:[],collection_imports:[imp('verify','qbo','invoice_verification','2026-11-18'),imp('open','qbo','open_invoices','2026-11-17'),imp('quest','glassquest','legacy_baseline','2026-11-01')],
  collection_cases:[{id:'case1',case_key:key,customer_name:'Example Customer',normalized_customer:'EXAMPLE CUSTOMER',invoice_number:'100',invoice_date:'2026-01-01',status:'open',qbo_import_id:'verify',qbo_balance:0,mainstreet_balance:null,glassquest_import_id:'quest',glassquest_balance:50,glassquest_case_key:'GQ|100',qbo_days_past_due:300},{id:'legacy',case_key:legacy,customer_name:'GlassQuest · customer not provided',normalized_customer:'GLASSQUEST CUSTOMER NOT PROVIDED',invoice_number:'INV101',invoice_date:'2020-01-01',status:'open',legacy_unmatched:true,glassquest_import_id:'quest',glassquest_balance:25,qbo_balance:null,mainstreet_balance:null}],
  collection_source_rows:[{id:1,import_id:'verify',source:'qbo',case_key:key,customer_name:'Example Customer',normalized_customer:'EXAMPLE CUSTOMER',invoice_number:'100',transaction_type:'invoice',transaction_date:'2026-01-01',original_amount:50,open_balance:0,raw:{balance_present:true,ar_paid:'Paid'}},{id:2,import_id:'quest',source:'glassquest',case_key:legacy,customer_name:'GlassQuest · customer not provided',normalized_customer:'GLASSQUEST CUSTOMER NOT PROVIDED',invoice_number:'INV101',transaction_type:'invoice',transaction_date:'2020-01-01',original_amount:25,open_balance:25,raw:{balance_present:true,customer_missing:true}}],
  collection_actions:[{id:1,case_id:'case1',action_type:'note',note:'Call accounts payable; reference CHECK-101.',details:{contact_person:'Example AP'},recorded_by:uid,created_at:'2026-11-18T13:00:00Z'}],
@@ -27,7 +27,7 @@ const mock=`(()=>{
  function from(table){let filters=[],offset=0,end=499,insert=null,fields='*';
   const q={select(value){fields=value||'*';return q;},order(){return q;},limit(n){end=n-1;return q;},range(a,b){offset=a;end=b;return q;},eq(k,v){filters.push(r=>r[k]===v);return q;},neq(k,v){filters.push(r=>r[k]!==v);return q;},in(k,vs){filters.push(r=>vs.includes(r[k]));return q;},lt(k,v){filters.push(r=>r[k]<v);return q;},gte(){return q;},lte(k,v){filters.push(r=>r[k]<=v);return q;},gt(){return q;},insert(v){insert=v;return q;},upsert(v){insert=v;return q;},update(){return q;},
    maybeSingle(){return Promise.resolve(result(true));},single(){return q.maybeSingle();},then(ok,no){return Promise.resolve(result(false)).then(ok,no);}};
-  function result(single){if(table==='outstanding_quotes'&&window.__failQuotes)return{data:null,error:{message:'Synthetic connection failure'}};if(insert){window.__tables[table]??=[];window.__tables[table].push(...insert);insert=null;}const rows=(window.__tables[table]||[]).filter(r=>filters.every(f=>f(r))).slice(offset,end+1);const data=table==='collection_source_rows'&&fields.includes('balance_present:raw->balance_present')?
+  function result(single){if(table==='outstanding_quotes'&&window.__failQuotes)return{data:null,error:{message:'Synthetic connection failure'}};if(insert){if(table==='collection_payment_reports')insert=[{...insert,id:'payments',saved_at:'2026-11-18T12:00:00Z'}];window.__tables[table]??=[];window.__tables[table].push(...insert);insert=null;}const rows=(window.__tables[table]||[]).filter(r=>filters.every(f=>f(r))).slice(offset,end+1);const data=table==='collection_source_rows'&&fields.includes('balance_present:raw->balance_present')?
  rows.map(row=>Object.fromEntries(fields.split(',').map(k=>k.includes(':')?['balance_present',row.raw?.balance_present]:[k,row[k]]))):rows;
  return{data:single?(data[0]||null):data,count:data.length,error:null};}return q;
  }
@@ -95,6 +95,19 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await page.getByRole('link',{name:'Notes Registry',exact:true}).click();await page.locator('#notesCount').filter({hasText:'matching records'}).waitFor();
  await page.locator('#notesSearch').fill('CHECK-101');assert.match(await page.locator('#notesCount').textContent(),/1 matching/);assert.match(await page.locator('#notesRegistry').textContent(),/accounts payable/);await page.locator('#notesSearch').fill('');await page.locator('#notesType').selectOption('account');assert.match(await page.locator('#notesRegistry').textContent(),/AP instructions/);
  await page.getByRole('link',{name:'Import Center',exact:true}).click();assert.equal(await page.locator('#uploadGlassquest').isDisabled(),true);
+ const paymentCsv='Customer,Tran. #,Tran. Type,Tran. Date,Applied,Unapplied,Detail Amt.,Detail Ref. #,Detail Date,Detail Tran. Type\nExample Customer,42,P,11/18/2026,50,,50,100 REF,01/01/2026,I';
+ await page.locator('#paymentUpload').setInputFiles({name:'payments.csv',mimeType:'text/csv',buffer:Buffer.from(paymentCsv)});
+ await page.locator('#paymentPreviewStatus').filter({hasText:'1 allocated'}).waitFor();
+ await page.getByRole('button',{name:'Save payment report'}).click();
+ await page.locator('#paymentResults').getByText('QBO shows zero',{exact:true}).waitFor();
+ assert.equal(await page.locator('#paymentExport').isEnabled(),true);
+ await page.evaluate(()=>{
+  const base=window.__tables.collection_imports.find(r=>r.id==='open');
+  base.row_count=0;window.__tables.collection_imports.push({...base,id:'prior',row_count:1,report_as_of:'2026-11-01'});
+  window.__tables.collection_source_rows.push({...window.__tables.collection_source_rows[0],id:25,import_id:'prior',open_balance:50});
+ });
+ await page.locator('#refreshBtn').click();
+ await page.locator('#comparisonStatus').filter({hasText:'1 previously open invoices missing · $50.00'}).waitFor();
  // Exercise compressed XLSX decoding, including the old Quest workbook metadata typo.
  const quest=workbook([['INV001','46200','Invoice','192.06','0','0','0','7.75']]);
  const decoded=await page.evaluate(async data=>{const file=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'Report.xlsx');const r=await GPCollectionFiles.readFile(file);const p=GPCollectionIntelligence.parseReport('glassquest',r.rows);return{rows:p.rows.length,balance:p.rows[0].open_balance,missing:p.rows[0].raw.customer_missing};},quest.toString('base64'));

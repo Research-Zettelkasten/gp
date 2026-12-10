@@ -71,3 +71,14 @@ reset role;
 select pg_temp.check_that((select status='won' and call_data->>'notes'='Keep this receipt' and admin_coaching_note='Keep coaching' from public.outstanding_quotes where quote_number=101),'existing callback and notes untouched');
 select pg_temp.check_that((select count(*)=2 from public.outstanding_quotes),'two distinct quotes for same customer');
 select 'PASS: collections permissions, ordering, one-time baseline, audited links/clearance, notes retention and quote import';
+\ir ../supabase/migrations/20261210140000_collection_payment_reports.sql
+set role authenticated;
+insert into public.collection_payment_reports(file_name,file_sha256,details) values('payments.csv',repeat('a',64),'[{"kind":"unapplied","amount":25}]');
+select pg_temp.check_that((select imported_by=auth.uid() from public.collection_payment_reports),'payment evidence records the uploader');
+select pg_temp.expect_error($q$insert into public.collection_payment_reports(file_name,file_sha256,details) values('again.csv',repeat('a',64),'[{}]')$q$,'duplicate key');
+select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
+select pg_temp.check_that((select count(*)=1 from public.collection_payment_reports),'collections can read payment evidence');
+select pg_temp.expect_error($q$insert into public.collection_payment_reports(file_name,file_sha256,details) values('payments.csv',repeat('b',64),'[{}]')$q$,'row-level security');
+select set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+select pg_temp.check_that((select count(*)=0 from public.collection_payment_reports),'other employees cannot read payment evidence');
+reset role;

@@ -46,13 +46,15 @@ function applyTab(name, reportDoc){state.tab=name;
   if(reportDoc) reportReview().searchDoc(reportDoc);
   else reportReview().load();
  }
-document.querySelectorAll('.col-tab').forEach(b=>{const current=b.dataset.tab===name;b.classList.toggle('active',current);b.setAttribute('aria-selected',String(current));});document.querySelectorAll('[data-pane]').forEach(e=>e.classList.toggle('hidden',e.dataset.pane!==name));if(name==='closeout')loadCloseout().catch(showFailure);if(name==='reconcile'){renderReconciliation();renderAutomaticReview();}if(name==='imports')renderImportHistory();if(name==='queue')renderQueue();if(name==='notes')loadRegistry().catch(showFailure);}
+document.querySelectorAll('.col-tab').forEach(b=>{const current=b.dataset.tab===name;b.classList.toggle('active',current);b.setAttribute('aria-selected',String(current));});document.querySelectorAll('[data-pane]').forEach(e=>e.classList.toggle('hidden',e.dataset.pane!==name));if(name==='closeout')loadCloseout().catch(showFailure);if(name==='reconcile'){renderReconciliation();renderAutomaticReview();UploadReview.reconcile();}if(name==='imports')renderImportHistory();if(name==='queue')renderQueue();if(name==='notes')loadRegistry().catch(showFailure);}
 function showFailure(e){message(e?.code==='42703'||e?.code==='PGRST202'?'Install the Collections intelligence SQL migration before using this update.':(e?.message||'Something went wrong loading Collections.'),true);setLoading('Unable to sync');}
 async function fetchAll(base,pageSize=500,max=10000){const all=[];for(let i=0;i<max;i+=pageSize){const {data,error}=await base.range(i,i+pageSize-1);if(error)throw error;all.push(...(data||[]));if(!data||data.length<pageSize)break;}if(all.length>=max)throw Error('This dataset exceeds the supported loading limit. No incomplete comparison was shown. Contact your administrator.');return all;}
 // Read the compact invoice evidence for the queue. The case dialog fetches the original fields.
 const queueEvidenceFields='import_id,source,case_key,customer_name,customer_id,customer_identity_verified,invoice_number,transaction_date,transaction_type,original_amount,open_balance,balance_present:raw->balance_present';
 async function readQueueEvidence(imports){
  const ids=I.selectedImports(imports).map(i=>i.id);
+ const full=I.agingReports(imports).find(i=>i.source==='qbo'&&i.report_scope==='full');
+ if(full&&!ids.includes(full.id))ids.push(full.id);
  if(!ids.length)return [];
  return fetchAll(supabaseClient.from('collection_source_rows').select(queueEvidenceFields).in('import_id',ids).order('id'),500,180000);
 }
@@ -95,7 +97,8 @@ async function readCollections(){
  const latestQbo=chosen.find(i=>i.source==='qbo'&&I.kind(i)==='open_invoices')||chosen.find(i=>i.source==='qbo'&&I.kind(i)==='legacy');
  const aging=chosen.find(i=>i.source==='qbo'&&I.kind(i)==='open_invoices');
  const agingRows=aging?evidence.filter(r=>r.import_id===aging.id):[];
- state.aging={report:aging,invoices:new Map(),net:0,gross:0};
+ state.reviewEvidence=evidence.filter(r=>r.source==='qbo');
+ state.aging={report:aging,invoices:new Map(),net:0,gross:0,groups:I.ledgerGroups(agingRows)};
  for(const r of agingRows){
   const cents=Math.round(Number(r.open_balance)*100);
   state.aging.net+=cents;
@@ -108,7 +111,7 @@ async function readCollections(){
  state.reconciliationRuns=runs.data||[];
  renderMetrics();renderFreshness();renderLegacyProgress();
  if(state.tab==='queue')renderQueue();
- if(state.tab==='reconcile'){renderReconciliation();renderAutomaticReview();}
+ if(state.tab==='reconcile'){renderReconciliation();renderAutomaticReview();UploadReview.reconcile();}
  if(state.tab==='imports')renderImportHistory();
  if(state.tab==='closeout')await loadCloseout();if(state.tab==='notes')await loadRegistry();
  setLoading(`${cases.filter(c=>!c.legacy_linked_to).length.toLocaleString()} tracked invoices · reports loaded`);
@@ -116,10 +119,12 @@ async function readCollections(){
 function renderMetrics(){const today=localDay();const active=state.cases.filter(c=>!c.legacy_linked_to&&((activeStatuses.has(c.status)&&caseValue(c)>0.005)||assessment(c).reappeared));
  const {report,invoices,net,gross}=state.aging;
  $('qboNet').textContent=report?dollars(net/100):'—';
- $('qboNetDate').textContent=report?'Aging export · '+formatDate(report.report_as_of)+(report.report_scope==='partial'?' · partial coverage':''):'Import a QBO A/R Aging Detail report';
+ $('qboNetDate').textContent=report?'Aging export · '+formatDate(report.report_as_of)+ ' · '+(report.report_scope||'unknown')+' coverage':'Import a QBO A/R Aging Detail report';
  const tracked=active.reduce((s,c)=>s+Math.round(caseValue(c)*100),0);
  const outside=active.filter(c=>!invoices.has(c.case_key)).reduce((s,c)=>s+Math.round(caseValue(c)*100),0);
  $('qboBridge').textContent=report?'The aging export has '+dollars(gross/100)+' in invoice balances and '+dollars((net-gross)/100)+' in other transactions, for net A/R of '+dollars(net/100)+'. The active queue retains '+dollars(outside/100)+' on cases outside this export. For invoices in the export, the difference between tracked and aging balances is '+dollars((tracked-outside-gross)/100)+'. Total difference: '+dollars((tracked-net)/100)+'.':'Import QBO A/R Aging Detail to compare the queue with the ledger.';
+ const groups=state.aging.groups;
+ $('qboComponents').innerHTML=report?'<table><thead><tr><th>QBO transaction type</th><th>Rows</th><th>Signed open balance</th></tr></thead><tbody>'+groups.map(g=>'<tr><td>'+safe(g.type)+'</td><td>'+g.count+'</td><td>'+safe(dollars(g.cents/100))+(g.unknown?' · '+g.unknown+' blank':'')+'</td></tr>').join('')+'</tbody></table>':'';
  $('metricCases').textContent=active.length.toLocaleString();$('metricBalance').textContent=dollars(active.reduce((s,c)=>s+caseValue(c),0));
  $('metricFollowups').textContent=state.cases.filter(c=>activeStatuses.has(c.status)&&c.next_follow_up&&c.next_follow_up<=today).length.toLocaleString();
  $('metricPending').textContent=state.cases.filter(c=>pendingSystems(c).length>0).length.toLocaleString();}
@@ -172,7 +177,7 @@ function renderReconciliation(){const matched=state.cases.filter(c=>!c.legacy_li
   $('creditsTable').innerHTML=state.credits.slice(0,180).map(r=>`<tr><td>${safe(r.customer_name)}</td><td>${safe(r.transaction_type)}</td><td>${safe(r.invoice_number||formatDate(r.transaction_date))}</td><td><strong>${safe(dollars(r.open_balance))}</strong></td></tr>`).join('')||'<tr><td colspan="4">No negative QBO transaction balances in the latest import.</td></tr>';
 }
 const sourceName=s=>({mainstreet:'Mainstreet',qbo:'QBO',glassquest:'GlassQuest'})[s]||s;
-function renderImportHistory(){const selected=new Set(I.selectedImports(state.imports).map(i=>i.id));$('importHistory').innerHTML=state.imports.slice(0,80).map(i=>`<tr><td><span class="col-badge">${safe(sourceName(i.source))}</span><small class="col-cell-detail">${safe((i.report_kind||'legacy').replace(/_/g,' '))}</small></td><td>${safe(i.file_name)}<small class="col-cell-detail">As of ${safe(formatDate(i.report_as_of))} · ${safe(i.report_scope||'unknown')} coverage</small></td><td>${safe(relative(i.completed_at||i.created_at))}</td><td>${safe(i.row_count)}</td><td>${safe(i.status)}${i.auto_archived_count||i.auto_reopened_count||i.auto_review_count?`<small class="col-cell-detail">${i.auto_archived_count||0} auto-archived · ${i.auto_reopened_count||0} reopened · ${i.auto_review_count||0} review</small>`:''}${i.status==='complete'?(selected.has(i.id)?' · current by report date':' · historical'):''}</td></tr>`).join('')||'<tr><td colspan="5">No imports yet.</td></tr>';
+function renderImportHistory(){UploadReview.refresh();const selected=new Set(I.selectedImports(state.imports).map(i=>i.id));$('importHistory').innerHTML=state.imports.slice(0,80).map(i=>`<tr><td><span class="col-badge">${safe(sourceName(i.source))}</span><small class="col-cell-detail">${safe((i.report_kind||'legacy').replace(/_/g,' '))}</small></td><td>${safe(i.file_name)}<small class="col-cell-detail">As of ${safe(formatDate(i.report_as_of))} · ${safe(i.report_scope||'unknown')} coverage</small></td><td>${safe(relative(i.completed_at||i.created_at))}</td><td>${safe(i.row_count)}</td><td>${safe(i.status)}${i.auto_archived_count||i.auto_reopened_count||i.auto_review_count?`<small class="col-cell-detail">${i.auto_archived_count||0} auto-archived · ${i.auto_reopened_count||0} reopened · ${i.auto_review_count||0} review</small>`:''}${i.status==='complete'?(selected.has(i.id)?' · current by report date':' · historical'):''}</td></tr>`).join('')||'<tr><td colspan="5">No imports yet.</td></tr>';
  const baseline=state.imports.find(i=>i.source==='glassquest'&&i.status==='complete');$('uploadGlassquest').disabled=!!baseline;$('glassquestImportStatus').textContent=baseline?`Baseline locked · ${formatDate(baseline.report_as_of)}. Resolve individual records from the queue.`:'One baseline permitted';}
 async function uploadCsv(source,file){
  if(!file)return;if(!state.profile?.perm_admin){message('Only an administrator can import reports.',true);return;}if(state.busy){message('An import is running. Wait for it to finish.',true);return;}
@@ -180,7 +185,7 @@ async function uploadCsv(source,file){
   if(state.imports.some(i=>i.source===source&&i.status==='complete'&&i.file_sha256===hash))throw Error('This exact file has already been imported.');
   state.pendingImport={source,file,parsed,hash};$('importAsOf').value=parsed.report_as_of||'';$('importAsOf').max=localDay();$('importKind').value=parsed.report_kind;$('importKind').disabled=true;$('importScope').value='unknown';
   const invoices=parsed.rows.filter(r=>r.transaction_type==='invoice');
-  $('importPreviewSummary').innerHTML=`<p><strong>${safe(file.name)}</strong> · ${parsed.rows.length.toLocaleString()} records · ${invoices.length.toLocaleString()} invoices · ${parsed.duplicates} exact duplicate invoice rows removed</p>${parsed.warnings.map(w=>`<p class="col-notice">${safe(w)}</p>`).join('')}<div class="col-table-wrap"><table><thead><tr><th>Customer</th><th>Reference</th><th>Type</th><th>Balance</th></tr></thead><tbody>${parsed.rows.slice(0,8).map(r=>`<tr><td>${safe(r.customer_name)}</td><td>${safe(r.invoice_number||'—')}</td><td>${safe(r.transaction_type)}</td><td>${safe(dollars(r.open_balance))}</td></tr>`).join('')}</tbody></table></div>`;
+  $('importPreviewSummary').innerHTML=`<p><strong>${safe(file.name)}</strong> · ${parsed.rows.length.toLocaleString()} records · ${invoices.length.toLocaleString()} invoices · ${parsed.duplicates} exact duplicate invoice rows removed</p>${parsed.printed_total!=null?'<p>Matches printed QBO open balance · '+safe(dollars(parsed.printed_total))+'</p>':''}${parsed.warnings.map(w=>`<p class="col-notice">${safe(w)}</p>`).join('')}<div class="col-table-wrap"><table><thead><tr><th>Customer</th><th>Reference</th><th>Type</th><th>Balance</th></tr></thead><tbody>${parsed.rows.slice(0,8).map(r=>`<tr><td>${safe(r.customer_name)}</td><td>${safe(r.invoice_number||'—')}</td><td>${safe(r.transaction_type)}</td><td>${safe(dollars(r.open_balance))}</td></tr>`).join('')}</tbody></table></div>`;
   $('importPreview').classList.remove('hidden');$('importPreview').scrollIntoView({behavior:'smooth',block:'nearest'});message('File read. Review the report date and coverage, then save the snapshot.');
  }catch(e){message(e.message||'Could not read report.',true);}finally{const input={mainstreet:'uploadMainstreet',qbo:'uploadQbo',glassquest:'uploadGlassquest'}[source];$(input).value='';}
 }
@@ -189,7 +194,10 @@ async function saveSnapshot(e){e.preventDefault();const p=state.pendingImport;if
  try{const {data:id,error}=await supabaseClient.rpc('gp_collections_begin_snapshot',{p_source:p.source,p_file_name:p.file.name.slice(0,200),p_report_as_of:asOf,p_report_kind:p.parsed.report_kind,p_report_scope:$('importScope').value,p_sha256:p.hash,p_expected_rows:p.parsed.rows.length});if(error)throw error;
   for(let n=0;n<p.parsed.rows.length;n+=100){const {error:rowError}=await supabaseClient.from('collection_source_rows').insert(p.parsed.rows.slice(n,n+100).map(r=>({...r,import_id:id})));if(rowError)throw rowError;message(`Staging ${Math.min(n+100,p.parsed.rows.length)} / ${p.parsed.rows.length} records…`);}
   const {data:result,error:finalError}=await supabaseClient.rpc('gp_collections_commit_snapshot',{p_import_id:id});if(finalError)throw finalError;
-  state.pendingImport=null;$('importPreview').classList.add('hidden');await loadAll();const saved=state.imports.find(i=>i.id===id);message(`Saved ${result.rows} records.${result.historical_only?' Older report retained as history.':` ${saved?.auto_archived_count||0} automatically archived · ${saved?.auto_reopened_count||0} reopened · ${saved?.auto_review_count||0} need review. Notes and source history retained.`}`);
+  state.pendingImport=null;$('importPreview').classList.add('hidden');
+  if(p.parsed.report_kind==='open_invoices')UploadReview.selectAging(id);
+  try{await loadAll();}catch(refreshError){message('Snapshot saved. Refresh Collections to load its comparison. '+(refreshError.message||''),true);return;}
+  const saved=state.imports.find(i=>i.id===id);message(`Saved ${result.rows} records.${result.historical_only?' Older report retained as history.':` ${saved?.auto_archived_count||0} automatically archived · ${saved?.auto_reopened_count||0} reopened · ${saved?.auto_review_count||0} need review. Notes and source history retained.`}`);
  }catch(e){const missing=e.code==='PGRST202'||e.code==='42703';message(missing?'Install supabase/migrations/2026-11-18-collections-intelligence.sql in Supabase SQL Editor, then retry.':`${e.message||'Import failed'}. An unfinished batch cannot update the queue.`,true);}finally{state.busy=false;$('saveImport').disabled=false;$('cancelImport').disabled=false;}
 }
 function renderCase(c){state.returnFocus=document.activeElement;state.currentCase=c;$('caseMessage').textContent='';renderCaseIntelligence(c);$('caseTitle').textContent=queueCustomer(c);$('caseSubtitle').textContent=`Invoice ${c.invoice_number||'un-numbered'} · ${readableStatus(c.status)} · ${casePriority(c)} priority`;
@@ -356,6 +364,7 @@ function renderRegistry(){const rows=filteredRegistry();$('notesCount').textCont
 }
 function downloadCollectionCsv(filename,heads,rows){const url=URL.createObjectURL(new Blob([C.toCsv(heads,rows)],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function bindIntelligence(){
+ UploadReview.bind();
  $('reconcileVerifiedBtn').addEventListener('click',async()=>{if(state.busy)return;state.busy=true;$('reconcileVerifiedBtn').disabled=true;try{const {data,error}=await supabaseClient.rpc('gp_collections_reconcile_now',{});if(error)throw error;await loadAll();message(`Reconciliation complete: ${data.archived} archived · ${data.reopened} reopened · ${data.review} require review.`);}catch(e){message(e.code==='PGRST202'?'Install the automatic Collections SQL update first.':e.message,true);}finally{state.busy=false;$('reconcileVerifiedBtn').disabled=false;}});
 
  $('uploadGlassquest').addEventListener('change',e=>uploadCsv('glassquest',e.target.files[0]));$('importPreview').addEventListener('submit',saveSnapshot);$('cancelImport').addEventListener('click',()=>{state.pendingImport=null;$('importPreview').classList.add('hidden');message('Import preview cancelled.');});
