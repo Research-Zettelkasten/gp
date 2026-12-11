@@ -290,14 +290,16 @@ window.GPReportReview = (() => {
     if (!number) return;
     try {
       const b=await db.from('gp_report_batches').select('id,as_of').order('as_of',{ascending:false}).order('published_at',{ascending:false}).limit(1).maybeSingle();
-      if(b.error || !b.data || requests.get(node)!==token)return;
+      if(b.error)return 'unavailable';
+      if(!b.data || requests.get(node)!==token)return 'clear';
       const raw=String(number).trim().toUpperCase();
       const digits=raw.match(/^(?:INV)?0*(\d+)$/)?.[1];
       const numbers=digits ? [...new Set([raw,digits,'INV'+digits.padStart(7,'0')])] : [raw];
       let q=db.from('gp_report_queue').select('customer,doc,finding,outcome,priority').eq('batch_id',b.data.id).eq('section',jobs?'jobs':'ar').in('doc',numbers);
       if(jobs)q=q.eq('origin','Mainstreet quote').eq('priority',1);
       const res=await q.limit(10);
-      if(res.error || !res.data?.length || requests.get(node)!==token)return;
+      if(res.error)return 'unavailable';
+      if(!res.data?.length || requests.get(node)!==token)return 'clear';
       const norm=v=>String(v||'').trim().replace(/\s+/g,' ').toUpperCase();
       const exact=res.data.filter(r=>norm(r.customer)===norm(customer));
       if(exact.length===1){
@@ -307,7 +309,8 @@ window.GPReportReview = (() => {
         node.textContent=b.data.as_of+' report review · A matching document number needs customer verification.';
         if(!jobs)onWarning?.();
       }
-    } catch { /* The report link remains available when the contextual preview is offline. */ }
+      return 'clear';
+    } catch { return 'unavailable'; }
   }
   async function currentInvoices(node, db, number, onAcquire, saved) {
     const token={};requests.set(node,token);node.textContent='Checking the latest invoice reports…';

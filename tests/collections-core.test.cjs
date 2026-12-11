@@ -84,6 +84,9 @@ test('dated collection amount respects account credits, EDI, full snapshot omiss
  const check=(rows,reports=[q,m])=>I.assess(c,I.evidenceIndex(reports,rows),q.report_as_of);
  assert.equal(check([inv,ms]).callAmount,75);
  assert.equal(check([inv,ms,{...cr,customer_name:'ONE LLC'}]).callAmount,75);
+ const partial=check([inv,ms,{...cr,open_balance:-20}]);
+ assert.equal(partial.callAmount,75,'do not allocate an account credit to an arbitrary invoice');
+ assert.equal(partial.accountCredit.net,5500);assert.equal(I.nextStep(c,partial,q.report_as_of,false).path,'accounting');
  const held=check([inv,ms,cr]);assert.equal(held.callAmount,0);assert.equal(held.credit.net,-500);assert.equal(held.credit.rows.length,2);
  assert.equal(check([inv,{...ms,edi_status:'Paid'}]).insurance,true);
  assert.equal(check([inv,{...ms,edi_status:'Paid'}]).callAmount,0);
@@ -145,4 +148,34 @@ test('upload comparison keeps signed cents, coverage and receipt evidence distin
  const list=D.attachPayments(changes,[payment],[receipt],'2026-12-02','2026-12-10');
  assert.equal(list[0].payments[0].receipt,'Matching invoice application in QBO');
  assert.equal(list[0].current,402);
+});
+
+test('outbound guidance respects due dates, report freshness, follow-up plans and account holds',()=>{
+ const a={category:'open',callAmount:50,overdue:10,reportAge:3,lastReport:'2026-12-08',holds:[]},c={status:'open'};
+ const path=(caseChanges={},evidence={},account=false)=>I.nextStep({...c,...caseChanges},{...a,...evidence},'2026-12-11',account).path;
+ assert.equal(path(),'contact');
+ assert.equal(path({next_follow_up:'2026-12-11'}),'contact');
+ assert.equal(path({next_follow_up:'2026-12-12'}),'note');
+ assert.equal(path({},{overdue:0}),'note');
+ for(const evidence of [{overdue:null},{reportAge:8},{reportAge:-1},{holds:['Review credits before contact']},{missing:true},{callAmount:0}])assert.equal(path({},evidence),'accounting');
+ assert.equal(path({needs_qbo_update:true}),'accounting');
+ assert.equal(path({needs_qbo_update:true,qbo_confirmed_at:'2026-12-09'}),'contact');
+ assert.equal(path({},{verified:true}),'verified');
+ assert.equal(path({status:'reconciled'}),'note');
+ assert.equal(path({status:'reconciled'},{clearanceConflicts:[{}]}),'accounting');
+ assert.equal(path({}, {},true),'account');
+});
+test('upload routing checks report content and leaves ambiguous layouts for source selection',()=>{
+ const {detectUpload}=require('../collections-payments');
+ const ms=['Customer','Inv #','Type','Balance','Date'],qbo=['Date','Transaction type','Open Balance'];
+ assert.equal(detectUpload([ms]),'mainstreet');assert.equal(detectUpload([qbo]),'qbo');
+ assert.equal(detectUpload([['Invoices and Received Payments'],qbo]),'qboPayments');
+ assert.equal(detectUpload([['A/R Aging Summary'],['Customer','Current','Total']]),'qbo');
+ assert.equal(detectUpload([['Customer','Tran. #','Tran. Type','Tran. Date','Applied','Unapplied','Detail Amt.','Detail Ref. #','Detail Date','Detail Tran. Type']]),'msPayments');
+ assert.equal(detectUpload([['Amount','Ref']]),'');assert.equal(detectUpload([ms,qbo]),'');
+});
+
+test('a malformed or oversized amount cannot silently become an invoice balance',()=>{
+ for(const value of ['1,23','1,,000.00',',000',','.repeat(5),'9'.repeat(320)])assert.throws(()=>I.amount(value,true),/financial amount/);
+ for(const [raw,expected] of [['1,234.56',1234.56],['1234.56',1234.56],['($1,234.56)',-1234.56],['1,234.56-',-1234.56],['0.00',0]])assert.equal(I.amount(raw,true),expected);
 });

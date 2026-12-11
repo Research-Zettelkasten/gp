@@ -12,7 +12,11 @@ const date=v=>{
 };
 function amount(v,required=false){
  let s=String(v??'').trim();if(/^\$?[\d,.]+-$/.test(s))s='-'+s.slice(0,-1);if(!s||s==='—'||s==='-'){if(required)throw Error('An invoice has a blank balance. Blank balances cannot verify settlement.');return null;}
- if(!/^(?:-?\$?\s*[\d,]+(?:\.\d{1,2})?|\(\$?\s*[\d,]+(?:\.\d{1,2})?\))$/.test(s))throw Error('A financial amount is not readable. Check the report columns.');
+ const number=s.match(/^(?:-?\$?\s*([\d,]+(?:\.\d{1,2})?)|\(\$?\s*([\d,]+(?:\.\d{1,2})?)\))$/);
+ const digits=number&&(number[1]||number[2]);
+ if(!digits||!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(digits))throw Error('A financial amount is not readable. Check the decimals and thousands separators in the original export.');
+ const cents=Math.round(Number(digits.replace(/,/g,''))*100);
+ if(!Number.isSafeInteger(cents))throw Error('A financial amount is too large to read to the cent. Check the original export.');
  return C.money(s);
 }
 const find=(heads,names)=>heads.findIndex(h=>names.includes(h));
@@ -164,12 +168,17 @@ function creditAccounts(rows,report){
   if(r.transaction_type==='invoice'&&cents>0)a.invoices+=cents;
   a.rows.push(r);accounts.set(key,a);
  }
- return new Map([...accounts].filter(([,a])=>a.credits<0&&(a.net<=0||a.unknown)));
+ return new Map([...accounts].filter(([,a])=>a.credits<0));
 }
 function evidenceIndex(imports,rows){const byImport=new Map(imports.map(i=>[i.id,i])),byCase=new Map(),byCustomerInvoice=new Map();for(const r of rows){if(r.transaction_type!=='invoice'||!r.case_key)continue;const i=byImport.get(r.import_id);if(!i||i.status!=='complete')continue;const value={...r,import:i},list=byCase.get(r.case_key)||[];list.push(value);byCase.set(r.case_key,list);if(r.customer_id&&r.invoice_number&&r.transaction_date){const key=[r.customer_id,C.num(r.invoice_number),r.transaction_date].join('|'),matches=byCustomerInvoice.get(key)||[];matches.push(value);byCustomerInvoice.set(key,matches);}}for(const map of [byCase,byCustomerInvoice])for(const list of map.values())list.sort((a,b)=>rank(b.import).localeCompare(rank(a.import)));const sorted=newest(imports),aging=sorted.find(i=>i.source==='qbo'&&kind(i)==='open_invoices'),full=sorted.find(i=>i.source==='qbo'&&kind(i)==='open_invoices'&&i.report_scope==='full');
- const holds=creditAccounts(rows,aging);
- if(full&&aging?.id!==full.id)for(const [key,account] of creditAccounts(rows,full))if(!holds.has(key))holds.set(key,account);
- return{byCase,byCustomerInvoice,byImport,imports:sorted,full,holds};}
+ const credits=creditAccounts(rows,aging),holds=new Map();
+ const recordHold=(key,account)=>{if((account.net<=0||account.unknown)&&!holds.has(key))holds.set(key,account);};
+ for(const [key,account] of credits)recordHold(key,account);
+ if(full&&aging?.id!==full.id)for(const [key,account] of creditAccounts(rows,full)){
+  if(!credits.has(key))credits.set(key,account);
+  recordHold(key,account);
+ }
+ return{byCase,byCustomerInvoice,byImport,imports:sorted,full,holds,credits};}
 function assess(c,index,today){
  const rows=index?.byCase.get(c.case_key)||[],known=source=>{
   const aliases=c.customer_id&&c.invoice_date?index?.byCustomerInvoice?.get([c.customer_id,C.num(c.invoice_number),c.invoice_date].join('|'))||[]:[];
@@ -193,7 +202,8 @@ function assess(c,index,today){
  const balances=[ms,qbo,gq].filter(Boolean).map(r=>Number(r.open_balance)).filter(Number.isFinite);
  const invoiceDay=c.invoice_date&&date(c.invoice_date),age=invoiceDay&&today?Math.max(0,Math.floor((Date.parse(today)-Date.parse(invoiceDay))/86400000)):null;
  const latest=qbo?.import||ms?.import||gq?.import;const reportAge=latest?.report_as_of&&today?Math.floor((Date.parse(today)-Date.parse(latest.report_as_of))/86400000):null;
- const credit=index?.holds.get(accountKey(qbo?.customer_name||c.customer_name));
+ const customerKey=accountKey(qbo?.customer_name||c.customer_name);
+ const credit=index?.holds.get(customerKey),accountCredit=credit||index?.credits.get(customerKey);
  const ediStatus=ms?.edi_status??ms?.raw?.edi_status??c.edi_status;
  const insurance=Number(ms?.open_balance)>0&&String(ediStatus||'').trim().toUpperCase()==='PAID';
  const holds=[];
@@ -209,14 +219,37 @@ function assess(c,index,today){
  const callAmount=eligible?Number(qbo.open_balance):0;
  const overdue=overdueDays(qbo?.import?.report_as_of,qbo?.due_date,qbo?.open_balance,qbo?.days_past_due??(qbo?.fallback?c.qbo_days_past_due:null));
  const clearanceConflicts=manualClear?[ms,qbo].filter(r=>r&&Number(r.open_balance)>0&&!r.fallback&&r.import?.report_as_of&&(r.balance_present??r.raw?.balance_present)===true&&!(r===qbo&&missing)):[];
- return{callAmount,overdue,holds,credit,insurance,clearanceConflicts,category,label:manualClear?'Cleared · '+c.manual_clear_reason:labels[category],qbo,mainstreet:ms,glassquest:gq,missing,verified,reappeared,age,reportAge,amount:Math.max(0,...balances),sources:[ms&&'mainstreet',qbo&&'qbo',gq&&'glassquest'].filter(Boolean),lastReport:latest?.report_as_of||null};
+ return{callAmount,overdue,holds,credit,accountCredit,insurance,clearanceConflicts,category,label:manualClear?'Cleared · '+c.manual_clear_reason:labels[category],qbo,mainstreet:ms,glassquest:gq,missing,verified,reappeared,age,reportAge,amount:Math.max(0,...balances),sources:[ms&&'mainstreet',qbo&&'qbo',gq&&'glassquest'].filter(Boolean),lastReport:latest?.report_as_of||null};
+}
+// A positive balance and an overdue call are different decisions. Keep the dated
+// ledger amounts intact for reconciliation, even when staff should hold outreach.
+function nextStep(c,a,today,accountReview){
+ const step=(path,label,reason)=>({path,label,reason});
+ if(accountReview)return step('account','Open account review','Individual outreach is paused while the team handles this account.');
+ if(c.needs_qbo_update&&!c.qbo_confirmed_at||c.needs_mainstreet_update&&!c.mainstreet_confirmed_at){
+  const systems=[c.needs_qbo_update&&!c.qbo_confirmed_at&&'QBO',c.needs_mainstreet_update&&!c.mainstreet_confirmed_at&&'Mainstreet'].filter(Boolean);
+  return step('accounting','Check accounting correction','Check the correction in '+systems.join(' and ')+' before confirming it here.');
+ }
+ if(a.reappeared||a.clearanceConflicts?.length)return step('accounting','Check the reopened balance','Compare the clearing decision with the source balance before any outreach.');
+ if(c.status==='reconciled')return step('note','View archived invoice','This invoice has already been cleared. Its notes and source records are available below.');
+ if(c.legacy_unmatched||a.holds?.length)return step('accounting','Review the evidence',c.legacy_unmatched?'Verify the customer and invoice identity first.':a.holds.join(' · ')+'.');
+ if(a.verified)return step('verified','Review verified settlement','QBO shows an explicit zero balance. Check how it was settled before archiving.');
+ if(a.missing)return step('accounting','Find the invoice in QBO','It is absent from the aging export. Check the Invoice List and payment history before clearing it.');
+ if(!(a.callAmount>0))return step('accounting','Check the source balance','Verify an open amount for this customer and invoice before following up.');
+ if(a.accountCredit)return step('accounting','Check the customer credit','The QBO aging report includes a credit on this account. Verify which invoice it applies to before quoting a balance.');
+ if(c.next_follow_up>today)return step('note','Review scheduled follow-up','The next follow-up is scheduled for '+c.next_follow_up+'.');
+ if(a.reportAge==null||a.reportAge<0||a.reportAge>7)return step('accounting','Check the latest balance','Check a current QBO report before calling. The balance shown is dated '+(a.lastReport||'unknown')+'.');
+ if(a.overdue==null)return step('accounting','Verify the due date','The report does not establish when this invoice became overdue.');
+ if(a.overdue===0)return step('note','View invoice or set follow-up','This invoice was current on the report date. Check its terms before scheduling an overdue call.');
+ return step('contact','Record customer response','QBO shows a positive balance overdue by '+a.overdue+' day'+(a.overdue===1?'':'s')+' as of '+a.lastReport+'.');
 }
 function filterCase(c,a,f,today,userId){
  if(c.legacy_linked_to)return false;
+ if(f.work==='overdue'&&nextStep(c,a,today,false).path!=='contact')return false;
  if(f.work==='eligible'&&!a.callAmount)return false;
  if(f.work==='review'&&a.callAmount>0)return false;
  if(f.work==='insurance'&&!a.insurance)return false;
- if(f.work==='credit'&&!a.credit)return false;
+ if(f.work==='credit'&&!a.accountCredit)return false;
  if(f.overdue&&f.overdue!=='all'&&(a.overdue==null||a.overdue<Number(f.overdue)))return false;
  if(f.identity&&f.identity!=='all'&&c.invoice_identity?.match_kind!==f.identity)return false;
  if(f.status==='active'&&!((['open','contacted','promise','disputed'].includes(c.status)&&a.amount>0.005)||a.reappeared))return false;
@@ -244,5 +277,5 @@ function filterCase(c,a,f,today,userId){
  }
  return true;
 }
-return{date,amount,overdueDays,parseReport,rank,newest,kind,selectedImports,agingReports,ledgerGroups,missingInvoices,evidenceIndex,assess,filterCase};
+return{date,amount,overdueDays,nextStep,parseReport,rank,newest,kind,selectedImports,agingReports,ledgerGroups,missingInvoices,evidenceIndex,assess,filterCase};
 });
