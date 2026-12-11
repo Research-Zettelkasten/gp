@@ -109,3 +109,10 @@ html[data-gp-theme="dark"] .gp-collections :is(td,th){border-color:var(--col-bor
 .col-account-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:.7rem;padding:.5rem 0;border-top:1px solid #8896a640}
 .col-account-row span{white-space:pre-line;overflow-wrap:anywhere;max-height:4.5em;overflow:auto}
 #accountMsg{margin:.6rem 0}#accountInvoices,#accountWorkHistory{margin:.6rem 0}#accountWorkHistory p{white-space:pre-line;overflow-wrap:anywhere}
+
+.ar-start:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0}
+.ar-start label,.ar-next strong{font-weight:750}
+.ar-start select{min-width:0;max-width:100%;padding:8px;border:1px solid #98aab8;border-radius:6px;font:inherit;color:inherit;background:inherit}
+.ar-next:not([hidden]){padding:12px 0;margin-bottom:10px;border-bottom:1px solid #91a5b655}
+.ar-next p{margin:4px 0 10px}
+@media(max-width:600px){.ar-start label,.ar-start select{width:100%}}

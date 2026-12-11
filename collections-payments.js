@@ -44,6 +44,17 @@
  }
  const heading=v=>String(v??'').toLowerCase().replace(/[.#_]/g,' ').replace(/\s+/g,' ').trim();
  const receiptTitle=rows=>rows.slice(0,12).some(r=>r.some(v=>/invoices? and received payments/i.test(String(v))));
+ function detectUpload(rows){
+  if(receiptTitle(rows))return 'qboPayments';
+  const first=(rows[0]||[]).map(heading);
+  if(required.every(k=>first.includes(heading(k))))return 'msPayments';
+  const heads=rows.slice(0,35).map(r=>r.map(heading));
+  const ms=heads.some(h=>['customer','inv','balance'].every(k=>h.includes(k)));
+  const qbo=heads.some(h=>h.includes('transaction type')&&h.includes('date')&&(h.includes('open balance')||h.includes('a/r paid')))||
+    (heads.some(r=>r.some(v=>/aging summary/.test(v)))&&heads.some(h=>h.includes('total')&&h.includes('current')));
+  if(ms===qbo)return '';
+  return ms?'mainstreet':'qbo';
+ }
  function parseQbo(input){
   const rows=typeof input==='string'?C.csv(input):input;
   if(!receiptTitle(rows))throw Error('Choose the original QBO Invoices and Received Payments report.');
@@ -188,5 +199,5 @@
    return {...p,flag,balance,original,asOf,note:note||actions[flag]};
   });
  }
- return {parse,parseQbo,receiptTitle,compare,compareReceipts,documentNumber,flags,actions};
+ return {parse,parseQbo,detectUpload,receiptTitle,compare,compareReceipts,documentNumber,flags,actions};
 });

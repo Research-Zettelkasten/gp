@@ -138,18 +138,13 @@ const UploadReview=(()=>{
    $('paymentControls').hidden=false;showFindings();
   }catch(e){if(token===paymentRequest)status.textContent='Payment comparison unavailable. '+(e.message||'Refresh to retry.');}
  }
- async function choosePayment(file,source='mainstreet',decoded=null){
-  if(!file||saving)return;
+ function cancelPayment(){
   pending=null;$('paymentPreview').hidden=true;
-  try{
-   const read=decoded||await GPCollectionFiles.readFile(file);
-   const rows=source==='qbo'?P.parseQbo(read.rows):P.parse(read.rows);
-   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',read.bytes)),b=>b.toString(16).padStart(2,'0')).join('');
-   pending={source,file_name:file.name.slice(0,200),file_sha256:hash,details:rows};
-   $('paymentPreviewStatus').textContent=source==='qbo'?file.name+' · '+rows.filter(r=>r.kind==='payment').length+' QBO payment rows for comparison · '+rows.length+' transaction rows.':file.name+' · '+rows.length+' payment details · '+rows.filter(r=>r.kind==='invoice').length+' allocated to invoices.';
-   $('paymentPreview').hidden=false;message('');
-  }catch(e){message(e.message||'Could not read payment report.',true);}
-  finally{$('paymentUpload').value='';$('qboReceiptUpload').value='';}
+ }
+ function previewPayment(file,source,rows,hash){
+  pending={source,file_name:file.name.slice(0,200),file_sha256:hash,details:rows};
+  $('paymentPreviewStatus').textContent=source==='qbo'?file.name+' · QBO Invoices and Received Payments · '+rows.filter(r=>r.kind==='payment').length+' QBO payment rows for comparison · '+rows.length+' transaction rows.':file.name+' · Mainstreet AR Payments · '+rows.length+' payment details · '+rows.filter(r=>r.kind==='invoice').length+' allocated to invoices.';
+  $('paymentPreview').hidden=false;$('paymentSave').focus();
  }
  async function savePayment(){
   if(!pending||saving)return;
@@ -166,13 +161,13 @@ const UploadReview=(()=>{
   $('comparisonBaseline').onchange=e=>{selectedBaseline=e.target.value;showAging();};
   $('comparisonFilter').onchange=()=>{limit=75;paintChanges();};
   $('qboReceiptReport').onchange=e=>{selectedReceipt=e.target.value;showPayments();showAging();};
-  $('qboReceiptUpload').onchange=e=>choosePayment(e.target.files[0],'qbo');
+  $('qboReceiptUpload').onchange=e=>prepareUpload('qboPayments',e.target.files[0]);
   $('paymentReport').onchange=e=>{selectedPayment=e.target.value;showPayments();showAging();};
-  $('paymentUpload').onchange=e=>choosePayment(e.target.files[0]);$('paymentSave').onclick=savePayment;
-  $('paymentCancel').onclick=()=>{pending=null;$('paymentPreview').hidden=true;};
+  $('paymentUpload').onchange=e=>prepareUpload('msPayments',e.target.files[0]);$('paymentSave').onclick=savePayment;
+  $('paymentCancel').onclick=cancelPayment;
   $('paymentFilter').onchange=showFindings;$('receiptFilter').onchange=showFindings;
   $('paymentExport').onclick=()=>downloadCollectionCsv('GLASSPRO-Payment-Review-'+localDay()+'.csv',['Finding','Customer','Invoice','Payment date','Mainstreet transaction','Master','Method','Payment reference','Mainstreet detail','Original QBO invoice','QBO balance','QBO as of','QBO receipt evidence','Match details','Review'],filteredFindings().map(r=>[P.flags[r.flag],r.customer,r.invoice,r.day,r.txn,r.master,r.method,r.reference,r.amount,r.original,r.balance,r.asOf,r.receipt,r.receiptDetail,r.note]));
  }
  function mount(id){$(id).append($('paymentPanel'));showPayments();}
- return {bind,choosePayment,refresh(){$('importComparison').append($('comparisonPanel'));showAging();mount('importPayments');},reconcile(){$('reconcileComparison').append($('comparisonPanel'));showAging();mount('reconcilePayments');},selectAging(id){selectedAging=id;}};
+ return {bind,cancelPayment,previewPayment,isSaving:()=>saving,refresh(){$('importComparison').append($('comparisonPanel'));showAging();mount('importPayments');},reconcile(){$('reconcileComparison').append($('comparisonPanel'));showAging();mount('reconcilePayments');},selectAging(id){selectedAging=id;}};
 })();

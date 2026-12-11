@@ -35,7 +35,7 @@ function pendingSystems(c){const systems=[];if(c.needs_mainstreet_update&&!c.mai
 function caseValue(c){return assessment(c).amount;}
 function casePriority(c){const a=assessment(c);return a.overdue!=null?C.priority({qbo_days_past_due:a.overdue}):C.priority({qbo_days_past_due:c.glassquest_import_id?a.age||0:0,mainstreet_aging:c.mainstreet_aging});}
 function callTotal(cases){return cases.reduce((sum,c)=>sum+Math.round(assessment(c).callAmount*100),0)/100;}
-function contactStatus(a){return a.holds.length?a.holds.join(' · '):a.callAmount>0?'Eligible for follow-up':a.category==='archived'?'Archived':'Needs reconciliation';}
+function contactStatus(a){return a.holds.length?a.holds.join(' · '):a.callAmount>0?(a.accountCredit?'Check account credit':'Balance supported by QBO'):a.category==='archived'?'Archived':'Needs reconciliation';}
 function creditDetail(account){
  const rows=account.rows.map(r=>'<tr><td>'+safe(r.transaction_type)+'</td><td>'+safe(r.invoice_number||'—')+'</td><td>'+safe(formatDate(r.transaction_date))+'</td><td>'+safe(dollars(r.open_balance))+'</td></tr>').join('');
  return '<details><summary>'+safe(account.customer)+' · '+safe(dollars(account.net/100))+' net · '+safe(formatDate(account.report.report_as_of))+'</summary><div class="col-table-wrap"><table><thead><tr><th>Transaction</th><th>Reference</th><th>Date</th><th>Signed balance</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>';
@@ -55,7 +55,7 @@ function reportReview() {
   }
  });
 }
-function applyTab(name, reportDoc){state.tab=name;accountReview.render();
+function applyTab(name, reportDoc){state.tab=name;$('arStart').hidden=name!=='queue'||!state.caseMap;accountReview.render();
  if(name==='reports' && state.profile) {
   if(reportDoc) reportReview().searchDoc(reportDoc);
   else reportReview().load();
@@ -93,7 +93,7 @@ function loadAll(){
    do{
     refreshAgain=false;
     try{await readCollections();}
-    catch(error){if(!refreshAgain)throw error;}
+    catch(error){if(!refreshAgain){queueVerified=false;if(state.currentCase)invoiceGuidance(state.currentCase);throw error;}}
    }while(refreshAgain);
   }finally{refreshWork=null;}
  })();
@@ -141,7 +141,13 @@ async function readCollections(){
  $('queueAging').disabled=!aging;if(!aging)$('queueAging').value='all';
  state.credits=evidence.filter(r=>r.import_id===latestQbo?.id&&Number(r.open_balance)<0);
  state.reconciliationRuns=runs.data||[];
- if(state.currentCase)updateAccountBanner(state.currentCase);
+ queueVerified=true;
+ if(state.currentCase){
+  const current=caseById(state.currentCase.id);
+  if(current){state.currentCase=current;updateAccountBanner(current);void checkInvoiceReview(current);}
+  else closeCase();
+ }
+ $('arStart').hidden=state.tab!=='queue';$('arTask').querySelector('[value="imports"]').hidden=!state.profile.perm_admin;
  accountReview.render();renderMetrics();renderFreshness();renderLegacyProgress();
  if(state.tab==='queue')renderQueue();
  if(state.tab==='reconcile'){renderReconciliation();renderAutomaticReview();UploadReview.reconcile();}
@@ -155,7 +161,7 @@ function renderMetrics(){const today=localDay();const active=state.cases.filter(
  $('qboNetDate').textContent=report?'Aging export · '+formatDate(report.report_as_of)+ ' · '+(report.report_scope||'unknown')+' coverage':'Import a QBO A/R Aging Detail report';
  const tracked=active.reduce((s,c)=>s+Math.round(caseValue(c)*100),0);
  const outside=active.filter(c=>!invoices.has(c.case_key)).reduce((s,c)=>s+Math.round(caseValue(c)*100),0);
- $('qboBridge').textContent=report?'The aging export has '+dollars(gross/100)+' in invoice balances and '+dollars((net-gross)/100)+' in other transactions, for net A/R of '+dollars(net/100)+'. The active queue retains '+dollars(outside/100)+' on cases outside this export. For invoices in the export, the difference between tracked and aging balances is '+dollars((tracked-outside-gross)/100)+'. The eligible follow-up amount is '+dollars(callTotal(active))+'.':'Import QBO A/R Aging Detail to compare the queue with the ledger.';
+ $('qboBridge').textContent=report?'The aging export has '+dollars(gross/100)+' in invoice balances and '+dollars((net-gross)/100)+' in other transactions, for net A/R of '+dollars(net/100)+'. The active queue retains '+dollars(outside/100)+' on cases outside this export. For invoices in the export, the difference between tracked and aging balances is '+dollars((tracked-outside-gross)/100)+'. The supported follow-up balance is '+dollars(callTotal(active))+'.':'Import QBO A/R Aging Detail to compare the queue with the ledger.';
  const groups=state.aging.groups;
  $('qboComponents').innerHTML=report?'<table><thead><tr><th>QBO transaction type</th><th>Rows</th><th>Signed open balance</th></tr></thead><tbody>'+groups.map(g=>'<tr><td>'+safe(g.type)+'</td><td>'+g.count+'</td><td>'+safe(dollars(g.cents/100))+(g.unknown?' · '+g.unknown+' blank':'')+'</td></tr>').join('')+'</tbody></table>':'';
  $('metricCases').textContent=active.length.toLocaleString();$('metricBalance').textContent=dollars(callTotal(active));
@@ -180,7 +186,7 @@ function renderQueue(){
  const today=localDay(),records=filterCases(today),groups=new Map();for(const c of records){const name=queueCustomer(c);const customer=accountKey(c)||'legacy:'+String(name||'').trim().toUpperCase();if(!groups.has(customer))groups.set(customer,{customer:name,cases:[]});groups.get(customer).cases.push(c);}
  const selected=[...groups.values()].slice(0,state.shown);
  $('queueCount').textContent=`${groups.size.toLocaleString()} customers · ${records.length.toLocaleString()} invoices`;
- $('filterSummary').textContent=`Eligible for follow-up · ${dollars(callTotal(records))}. ${records.filter(c=>assessment(c).callAmount===0).length} invoices have no eligible call amount.`;
+ $('filterSummary').textContent=$('queueWork').value==='overdue'?'Past due on recent QBO evidence, with no active hold or future follow-up. Open an invoice to check its report review before calling.':`Supported follow-up balance · ${dollars(callTotal(records))}. ${records.filter(c=>assessment(c).callAmount===0).length} invoices need a separate review.`;
  $('queueList').innerHTML=selected.length?selected.map(g=>{
   const total=callTotal(g.cases),due=g.cases.filter(c=>c.next_follow_up&&c.next_follow_up<=today).length;
   return `<details class="col-customer"><summary><div><div class="col-customer-name">${safe(g.customer)}</div><div class="col-customer-detail">${g.cases.length} invoice${g.cases.length===1?'':'s'}${due?` · ${due} follow-up${due===1?'':'s'} due`:''}</div></div><div class="col-customer-totals"><strong>${safe(dollars(total))}</strong><span aria-hidden="true">⌄</span></div></summary><div class="col-invoices"></div></details>`;
@@ -201,11 +207,11 @@ function renderQueue(){
 }
 function invoiceTable(cases){
  return `<div class="col-table-wrap"><table><thead><tr><th>Invoice / age</th><th>Follow-up and source balances</th><th>Evidence / freshness</th><th>Work status</th><th>Follow-up</th><th>Action</th></tr></thead><tbody>${cases.map(c=>{
-   const a=assessment(c);return `<tr><td><strong>${safe(c.invoice_number||'Unnumbered')}</strong><small class="col-cell-detail">${a.age===null?'Date unavailable':a.age+' days old'} · ${safe(casePriority(c))}</small><small class="col-cell-detail">${a.overdue==null?'Overdue days unavailable':a.overdue+' days overdue at report date'}</small></td><td><strong>${a.callAmount>0?safe(dollars(a.callAmount))+' eligible':safe(contactStatus(a))}</strong>${a.sources.map(src=>`<span class="col-source-balance">${safe(sourceName(src))} <b>${safe(dollars(a[src]?.open_balance))}</b></span>`).join('')}</td><td><span class="col-badge ${safe(a.category)}">${safe(a.label)}</span>${c.invoice_identity?`<small class="col-cell-detail">${safe(identitySummary(c))}</small>`:''}<small class="col-cell-detail">Report: ${safe(formatDate(a.lastReport))}${a.reportAge>7?' · stale: '+a.reportAge+' days':''}</small></td><td>${safe(readableStatus(c.status))}${a.reappeared?'<small class="col-cell-detail">Reopen and investigate</small>':''}</td><td>${safe(formatDate(c.next_follow_up))}</td><td><button type="button" class="col-open-case" data-case-id="${safe(c.id)}">Review invoice</button></td></tr>`;
+   const a=assessment(c);return `<tr><td><strong>${safe(c.invoice_number||'Unnumbered')}</strong><small class="col-cell-detail">${a.age===null?'Date unavailable':a.age+' days old'} · ${safe(casePriority(c))}</small><small class="col-cell-detail">${a.overdue==null?'Overdue days unavailable':a.overdue+' days overdue at report date'}</small></td><td><strong>${a.callAmount>0?safe(dollars(a.callAmount))+' supported by QBO':safe(contactStatus(a))}</strong>${a.sources.map(src=>`<span class="col-source-balance">${safe(sourceName(src))} <b>${safe(dollars(a[src]?.open_balance))}</b></span>`).join('')}</td><td><span class="col-badge ${safe(a.category)}">${safe(a.label)}</span>${c.invoice_identity?`<small class="col-cell-detail">${safe(identitySummary(c))}</small>`:''}<small class="col-cell-detail">Report: ${safe(formatDate(a.lastReport))}${a.reportAge>7?' · stale: '+a.reportAge+' days':''}</small></td><td>${safe(readableStatus(c.status))}${a.reappeared?'<small class="col-cell-detail">Reopen and investigate</small>':''}</td><td>${safe(formatDate(c.next_follow_up))}</td><td><button type="button" class="col-open-case" data-case-id="${safe(c.id)}">Review invoice</button></td></tr>`;
   }).join('')}</tbody></table></div>`;
 }
 function renderReconciliation(){const matched=state.cases.filter(c=>!c.legacy_linked_to&&assessment(c).mainstreet&&assessment(c).qbo);
- $('creditHolds').innerHTML=[...state.index.holds.values()].filter(a=>a.invoices>0).sort((a,b)=>b.invoices-a.invoices).map(creditDetail).join('')||'<p>No customers with open invoices meet the credit-review condition in the saved QBO aging.</p>';
+ $('creditHolds').innerHTML=[...state.index.credits.values()].filter(a=>a.invoices>0).sort((a,b)=>b.invoices-a.invoices).map(creditDetail).join('')||'<p>No customers with open invoices meet the credit-review condition in the saved QBO aging.</p>';
  const cleared=state.cases.filter(c=>assessment(c).clearanceConflicts?.length);
  $('manualClearReview').innerHTML=cleared.map(c=>{
   const sources=assessment(c).clearanceConflicts.map(r=>sourceName(r.source)+' shows '+dollars(r.open_balance)+' on '+formatDate(r.import.report_as_of)+(r.import.report_as_of>c.cleared_report_as_of?' (newer than clearance)':' (at or before clearance)'));
@@ -224,17 +230,43 @@ function renderReconciliation(){const matched=state.cases.filter(c=>!c.legacy_li
 const sourceName=s=>({mainstreet:'Mainstreet',qbo:'QBO',glassquest:'GlassQuest'})[s]||s;
 function renderImportHistory(){UploadReview.refresh();const selected=new Set(I.selectedImports(state.imports).map(i=>i.id));$('importHistory').innerHTML=state.imports.slice(0,80).map(i=>`<tr><td><span class="col-badge">${safe(sourceName(i.source))}</span><small class="col-cell-detail">${safe((i.report_kind||'legacy').replace(/_/g,' '))}</small></td><td>${safe(i.file_name)}<small class="col-cell-detail">As of ${safe(formatDate(i.report_as_of))} · ${safe(i.report_scope||'unknown')} coverage</small></td><td>${safe(relative(i.completed_at||i.created_at))}</td><td>${safe(i.row_count)}</td><td>${safe(i.status)}${i.auto_archived_count||i.auto_reopened_count||i.auto_review_count?`<small class="col-cell-detail">${i.auto_archived_count||0} auto-archived · ${i.auto_reopened_count||0} reopened · ${i.auto_review_count||0} review</small>`:''}${i.status==='complete'?(selected.has(i.id)?' · current by report date':' · historical'):''}</td></tr>`).join('')||'<tr><td colspan="5">No imports yet.</td></tr>';
  const baseline=state.imports.find(i=>i.source==='glassquest'&&i.status==='complete');$('uploadGlassquest').disabled=!!baseline;$('glassquestImportStatus').textContent=baseline?`Baseline locked · ${formatDate(baseline.report_as_of)}. Resolve individual records from the queue.`:'One baseline permitted';}
-async function uploadCsv(source,file){
- if(!file)return;if(!state.profile?.perm_admin){message('Only an administrator can import reports.',true);return;}if(state.busy){message('An import is running. Wait for it to finish.',true);return;}
+let uploadVersion=0;
+const reportNames={qbo:'QuickBooks Online',mainstreet:'Mainstreet AR Aging',glassquest:'GlassQuest baseline',qboPayments:'QBO Invoices and Received Payments',msPayments:'Mainstreet AR Payments'};
+async function prepareUpload(slot,file){
+ if(!file)return;if(!state.profile?.perm_admin){message('Only an administrator can import reports.',true);return;}if(state.busy||UploadReview.isSaving()){message('An import is running. Wait for it to finish.',true);return;}
+ const version=++uploadVersion;
+ state.pendingImport=null;$('importPreview').classList.add('hidden');UploadReview.cancelPayment();
+ const input={auto:'uploadDetected',qbo:'uploadQbo',mainstreet:'uploadMainstreet',glassquest:'uploadGlassquest',msPayments:'paymentUpload',qboPayments:'qboReceiptUpload'}[slot];
+ $(input).value='';
  try{message('Reading file locally…');const read=await GPCollectionFiles.readFile(file);
-  if(source==='qbo'&&GPCollectionPayments.receiptTitle(read.rows)){await UploadReview.choosePayment(file,'qbo',read);return;}
-  const parsed=I.parseReport(source,read.rows),hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',read.bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+  if(version!==uploadVersion)return;
+  const source=GPCollectionPayments.detectUpload(read.rows)||(slot==='auto'?'':slot);
+  if(!source)throw Error('Report type unclear. Choose the source of this export below and check its headings. No preview is ready to save.');
+  if(source==='glassquest'&&state.imports.some(i=>i.source==='glassquest'&&i.status==='complete'))throw Error('The GlassQuest baseline is already saved. Open the existing invoice to review it.');
+  const isPayment=['qboPayments','msPayments'].includes(source);
+  const parsed=isPayment?(source==='qboPayments'?GPCollectionPayments.parseQbo(read.rows):GPCollectionPayments.parse(read.rows)):I.parseReport(source,read.rows);
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',read.bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+  if(version!==uploadVersion)return;
+  if(isPayment){
+   UploadReview.previewPayment(file,source==='qboPayments'?'qbo':'mainstreet',parsed,hash);
+   message('Detected '+reportNames[source]+'. Saving adds comparison evidence only.');return;
+  }
   if(state.imports.some(i=>i.source===source&&i.status==='complete'&&i.file_sha256===hash))throw Error('This exact file has already been imported.');
   state.pendingImport={source,file,parsed,hash};$('importAsOf').value=parsed.report_as_of||'';$('importAsOf').max=localDay();$('importKind').value=parsed.report_kind;$('importKind').disabled=true;$('importScope').value='unknown';
   const invoices=parsed.rows.filter(r=>r.transaction_type==='invoice');
-  $('importPreviewSummary').innerHTML=`<p><strong>${safe(file.name)}</strong> · ${parsed.rows.length.toLocaleString()} records · ${invoices.length.toLocaleString()} invoices · ${parsed.duplicates} exact duplicate invoice rows removed</p>${parsed.printed_total!=null?'<p>Matches printed QBO open balance · '+safe(dollars(parsed.printed_total))+'</p>':''}${parsed.warnings.map(w=>`<p class="col-notice">${safe(w)}</p>`).join('')}<div class="col-table-wrap"><table><thead><tr><th>Customer</th><th>Reference</th><th>Type</th><th>Balance</th></tr></thead><tbody>${parsed.rows.slice(0,8).map(r=>`<tr><td>${safe(r.customer_name)}</td><td>${safe(r.invoice_number||'—')}</td><td>${safe(r.transaction_type)}</td><td>${safe(dollars(r.open_balance))}</td></tr>`).join('')}</tbody></table></div>`;
-  $('importPreview').classList.remove('hidden');$('importPreview').scrollIntoView({behavior:'smooth',block:'nearest'});message('File read. Review the report date and coverage, then save the snapshot.');
- }catch(e){message(e.message||'Could not read report.',true);}finally{const input={mainstreet:'uploadMainstreet',qbo:'uploadQbo',glassquest:'uploadGlassquest'}[source];$(input).value='';}
+  $('importPreviewSummary').innerHTML=`<p><strong>${safe(file.name)}</strong> · ${safe(reportNames[source])} · ${safe(parsed.report_kind.replace(/_/g,' '))} · ${parsed.rows.length.toLocaleString()} records · ${invoices.length.toLocaleString()} invoices · ${parsed.duplicates} exact duplicate invoice rows removed</p>${parsed.printed_total!=null?'<p>Matches printed QBO open balance · '+safe(dollars(parsed.printed_total))+'</p>':''}${parsed.warnings.map(w=>`<p class="col-notice">${safe(w)}</p>`).join('')}<div class="col-table-wrap"><table><thead><tr><th>Customer</th><th>Reference</th><th>Type</th><th>Balance</th></tr></thead><tbody>${parsed.rows.slice(0,8).map(r=>`<tr><td>${safe(r.customer_name)}</td><td>${safe(r.invoice_number||'—')}</td><td>${safe(r.transaction_type)}</td><td>${safe(dollars(r.open_balance))}</td></tr>`).join('')}</tbody></table></div>`;
+  if(state.tab!=='imports')document.querySelector('.col-tab[data-tab="imports"]').click();
+  snapshotEffect();$('importPreview').classList.remove('hidden');$('importPreview').scrollIntoView({behavior:'smooth',block:'nearest'});message('File read. Review the report date and coverage, then save the snapshot.');
+ }catch(e){if(version===uploadVersion){message(e.message||'Could not read report.',true);$('colMessage').scrollIntoView({block:'nearest'});}}
+}
+function snapshotEffect(){
+ const p=state.pendingImport;if(!p)return;
+ const day=$('importAsOf').value,scope=$('importScope').value,kind=p.parsed.report_kind;
+ const previous=I.newest(state.imports).find(i=>i.source===p.source&&I.kind(i)===kind);
+ const older=day&&previous?.report_as_of&&day<previous.report_as_of;
+ const coverage=kind==='account_summary'?'This report contains account totals only.':kind==='invoice_verification'?'An explicit zero on a matched invoice can verify settlement.':
+  scope==='full'?'Missing invoices may be flagged for review. A missing row alone cannot establish payment.':'Missing invoices cannot be inferred from partial or unknown coverage.';
+ $('snapshotEffect').textContent=older?'This report predates the saved '+previous.report_as_of+' report and will be kept as history.':coverage;
 }
 async function saveSnapshot(e){e.preventDefault();const p=state.pendingImport;if(!p||state.busy)return;const asOf=I.date($('importAsOf').value);if(!asOf||asOf>localDay()){message('Enter the actual report date, no later than today.',true);return;}
  state.busy=true;$('saveImport').disabled=true;$('cancelImport').disabled=true;
@@ -252,17 +284,37 @@ function updateAccountBanner(c){
  banner.hidden=!row?.in_review;
  if(row?.in_review){
   banner.textContent='Handled at account level. Individual invoice outreach is paused. '+accountReview.planLabel(row);
-  $('callScript').textContent=banner.textContent;
+
  }
 }
+let reportCheck='loading',adviceRead=0,queueVerified=false;
+function invoiceGuidance(c){
+ const a=assessment(c);
+ let step=I.nextStep(c,a,localDay(),state.accountReviews.get(accountKey(c))?.in_review);
+ if(!queueVerified)step={path:'accounting',label:'Refresh the queue',reason:'The latest queue data could not be verified. Refresh Collections before relying on a balance.'};
+ else if(step.path==='contact'&&reportCheck!=='clear'){
+  const reason={loading:'Checking the saved report review before outreach.',warning:'The saved report flags this invoice. Check the finding and current balance before contacting the customer.',unavailable:'The report review is unavailable. Check the invoice in QBO before contacting the customer.'};
+  step={path:'accounting',label:'Check accounting evidence',reason:reason[reportCheck]};
+ }
+ $('caseAdvice').textContent=step.reason;$('caseSuggested').textContent=step.label;
+ $('caseSuggested').onclick=()=>{if(!queueVerified)loadAll().catch(showFailure);else setCasePath(step.path,true);};
+ $('callScript').textContent=step.path==='contact'?`Hello, this is [your name] calling from GLASSPRO about invoice ${c.invoice_number}. Our QBO report dated ${a.lastReport} showed ${dollars(a.callAmount)} open. Has a payment been sent or is there an issue we can help resolve?`:'Hold outbound collection calls. '+step.reason;
+}
+async function checkInvoiceReview(c){
+ const version=++adviceRead,host=$('caseReportLinks').querySelector('p');reportCheck='loading';invoiceGuidance(c);
+ if(!host||!c.invoice_number){reportCheck='unavailable';invoiceGuidance(c);return;}
+ let warning=false;
+ const result=await window.GPReportReview.preview(host,supabaseClient,false,c.invoice_number,queueCustomer(c),()=>{warning=true;});
+ if(version!==adviceRead||state.currentCase?.id!==c.id)return;
+ reportCheck=warning?'warning':result==='clear'?'clear':'unavailable';invoiceGuidance(state.currentCase);
+}
 function renderCase(c){reviewPosition.opened(c,'invoice');state.returnFocus=document.activeElement;state.currentCase=c;$('caseMessage').textContent='';renderCaseIntelligence(c);$('caseTitle').textContent=queueCustomer(c);$('caseSubtitle').textContent=`Invoice ${c.invoice_number||'un-numbered'} · ${readableStatus(c.status)} · ${casePriority(c)} priority`;
- const facts=[['Eligible follow-up amount',assessment(c).callAmount>0?dollars(assessment(c).callAmount):contactStatus(assessment(c))],['GlassQuest baseline',dollars(c.glassquest_balance)],['Mainstreet balance',dollars(c.mainstreet_balance)],['QBO open balance',dollars(c.qbo_balance)],['Phone',c.phone||'Not in export'],['Contact',c.contact||'Not in export'],['Customer address',[c.street_address,c.city,c.state_code,c.zip_code].filter(Boolean).join(', ')||'Not in export'],['Last purchase (Mainstreet)',c.last_purchase_text||'Not in export'],['Last payment (Mainstreet)',c.last_payment_text||'Not in export'],['EDI status',c.edi_status||'Not in export'],['EDI activity',c.edi_activity||'Not in export'],['Mainstreet imported note',c.source_collection_notes||'No note in this export'],['QBO store',c.qbo_store_name||'Not in export'],['Invoice date',formatDate(c.invoice_date)],['Due date',formatDate(c.due_date)],['Source missing from latest export',sourceCoverage(c).join(' + ')||'None'],['QBO days past due',assessment(c).overdue??'Unavailable'],['Last Mainstreet import',relative(c.mainstreet_seen_at)],['Last QBO import',relative(c.qbo_seen_at)],['Assigned to',state.staff.find(x=>x.auth_user_id===c.assigned_to)?.employee_name||(c.assigned_to?'Staff member':'Not assigned')],['Accounting fixes still needed',pendingSystems(c).join(' + ')||'None']];
+ const facts=[['Supported follow-up balance',assessment(c).callAmount>0?dollars(assessment(c).callAmount):contactStatus(assessment(c))],['GlassQuest baseline',dollars(c.glassquest_balance)],['Mainstreet balance',dollars(c.mainstreet_balance)],['QBO open balance',dollars(c.qbo_balance)],['Phone',c.phone||'Not in export'],['Contact',c.contact||'Not in export'],['Customer address',[c.street_address,c.city,c.state_code,c.zip_code].filter(Boolean).join(', ')||'Not in export'],['Last purchase (Mainstreet)',c.last_purchase_text||'Not in export'],['Last payment (Mainstreet)',c.last_payment_text||'Not in export'],['EDI status',c.edi_status||'Not in export'],['EDI activity',c.edi_activity||'Not in export'],['Mainstreet imported note',c.source_collection_notes||'No note in this export'],['QBO store',c.qbo_store_name||'Not in export'],['Invoice date',formatDate(c.invoice_date)],['Due date',formatDate(c.due_date)],['Source missing from latest export',sourceCoverage(c).join(' + ')||'None'],['QBO days past due',assessment(c).overdue??'Unavailable'],['Last Mainstreet import',relative(c.mainstreet_seen_at)],['Last QBO import',relative(c.qbo_seen_at)],['Assigned to',state.staff.find(x=>x.auth_user_id===c.assigned_to)?.employee_name||(c.assigned_to?'Staff member':'Not assigned')],['Accounting fixes still needed',pendingSystems(c).join(' + ')||'None']];
  $('caseFacts').innerHTML=facts.map(([k,v])=>`<div class="col-case-fact"><small>${safe(k)}</small><b>${safe(v)}</b></div>`).join('');
  const eligibility=assessment(c);
- $('callScript').textContent=eligibility.callAmount>0?`Hello, this is [your name] calling from GLASSPRO regarding invoice ${c.invoice_number||'[invoice reference]'}. Our QBO report shows ${dollars(eligibility.callAmount)} open. Has a payment been sent or is there an issue we can help resolve?`:`Hold customer outreach. ${contactStatus(eligibility)}. Review the invoice evidence before calling.`;
  updateAccountBanner(c);
  if(eligibility.holds.length){const reminder=document.createElement('p');reminder.textContent=eligibility.holds.join(' · ');$('caseIntelligence').append(reminder);}
- if(eligibility.credit)$('caseIntelligence').insertAdjacentHTML('beforeend',creditDetail(eligibility.credit));
+ if(eligibility.accountCredit)$('caseIntelligence').insertAdjacentHTML('beforeend',creditDetail(eligibility.accountCredit));
  const reportLinks=$('caseReportLinks');reportLinks.replaceChildren();
  if(c.invoice_number) {
    const reportLink=document.createElement('button');reportLink.type='button';reportLink.className='gp-col-button gp-col-button-quiet';
@@ -270,10 +322,8 @@ function renderCase(c){reviewPosition.opened(c,'invoice');state.returnFocus=docu
    reportLink.onclick=()=>{closeCase();applyTab('reports',String(c.invoice_number).replace(/^INV0*(?=\d+$)/i,''));};
    const result=document.createElement('p');result.className='col-secondary';
    reportLinks.append(result,reportLink);
-   window.GPReportReview.preview(result,supabaseClient,false,c.invoice_number,queueCustomer(c),()=>{
-     if(state.currentCase?.id===c.id&&!state.accountReviews.get(accountKey(c))?.in_review) $('callScript').textContent='Check the dated reconciliation evidence and current source balance before customer contact.';
-   });
  }
+ void checkInvoiceReview(c);
  $('actionNote').value='';$('actionAmount').value='';
  ['contactChannel','contactOutcome','contactPerson','contactDetail','promiseDate','promiseAmount','paymentReference','caseTags','nextActionText'].forEach(id=>$(id).value='');$('actionType').value='note';$('nextFollowup').value=c.next_follow_up||'';$('needsMainstreet').checked=true;$('needsQbo').checked=true;updateActionUI();
  $('assigneeSelect').innerHTML='<option value="">Unassigned</option>'+state.staff.filter(s=>s.auth_user_id&&s.active).map(s=>`<option value="${safe(s.auth_user_id)}">${safe(s.employee_name)}</option>`).join('');
@@ -414,7 +464,7 @@ function setCasePath(path,focus=false){
  const archived=c.status==='reconciled',named=!!accountKey(c),a=assessment(c);
  const titles={clear:'Why are you clearing this invoice?',contact:'What did the customer report?',accounting:'What needs an accounting review?',note:'What would you like to record?',verified:'Document the verified settlement'};
  $('guideTitle').textContent=titles[path]||'What are you reviewing?';
- $('guideBack').hidden=!path;$('casePaths').hidden=!!path;
+ $('caseNext').hidden=!!path;$('guideBack').hidden=!path;$('casePaths').hidden=!!path;
  const options=$('casePaths').querySelectorAll('[data-path]');
  for(const b of options)b.hidden=(['clear','contact'].includes(b.dataset.path)&&archived)||(b.dataset.path==='account'&&!named);
  $('caseAccountReview').hidden=!named;
@@ -435,6 +485,11 @@ function setCasePath(path,focus=false){
  if(focus)$('guideTitle').focus();
 }
 function updateManualInsurance(){
+ const c=state.currentCase,reason=$('manualClearReason').value;
+ if(c){
+  const q=assessment(c).qbo,balance=q?' QBO balance on file: '+dollars(q.open_balance)+'.':'';
+  $('clearEffect').textContent=reason?'You are clearing '+queueCustomer(c)+' · invoice '+(c.invoice_number||'unnumbered')+' as '+reason+' in GLASSPRO.'+balance+' Any correction to QBO or Mainstreet must be made there.':'Choose the outcome you verified. If the customer only reported a payment, record their reference first.';
+ }
  const fields=$('manualInsuranceFields'),needed=state.currentCase&&assessment(state.currentCase).insurance&&$('manualClearReason').value==='paid';
  fields.disabled=!needed;fields.classList.toggle('hidden',!needed);
 }
@@ -442,13 +497,17 @@ async function clearFromQueue(e){
  e.preventDefault();
  if(state.busy||!state.currentCase)return;
  const c=state.currentCase,reason=$('manualClearReason').value,button=e.submitter;
+ if(!['paid','deleted','voided'].includes(reason))return;
+ if(!window.confirm('Clear '+queueCustomer(c)+' · invoice '+(c.invoice_number||'unnumbered')+' as '+reason+' in GLASSPRO?'))return;
  state.busy=true;button.disabled=true;
  try{
   const args={p_case_id:c.id,p_reason:reason,p_note:$('manualClearNote').value.trim()};
   if(!$('manualInsuranceFields').disabled){args.p_remittance=$('manualRemittance').value.trim();args.p_qbo_reference=$('manualPosting').value.trim();}
   const {error}=await supabaseClient.rpc('gp_clear_collection_from_queue',args);
   if(error)throw error;
-  closeCase();await loadAll();message(`Invoice ${c.invoice_number||''} cleared as ${reason}. Find it under Archived / reconciled.`);
+  closeCase();
+  const saved=`Invoice ${c.invoice_number||''} cleared as ${reason}. Find it under Archived / reconciled.`;
+  try{await loadAll();message(saved);}catch{message(saved+' Refresh Collections to reload the queue.',true);}
  }catch(err){message(err.message||'Could not clear invoice.',true);}finally{state.busy=false;button.disabled=false;}
 }
 async function saveVerified(e){e.preventDefault();if(!state.currentCase||state.busy)return;state.busy=true;const button=e.submitter;button.disabled=true;try{const insurance=assessment(state.currentCase).insurance;
@@ -480,11 +539,30 @@ function renderRegistry(){const rows=filteredRegistry();$('notesCount').textCont
  $('moreNotes').classList.toggle('hidden',rows.length<=state.notesShown);
 }
 function downloadCollectionCsv(filename,heads,rows){const url=URL.createObjectURL(new Blob([C.toCsv(heads,rows)],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function resetQueue(){['queueSearch','queueMin','queueMax'].forEach(id=>$(id).value='');['queueOverdue','queueWork','queueAging','queueIdentity','queueSource','queueEvidence','queuePriority','queueAge','queueFollowup','queueAssignee'].forEach(id=>$(id).value='all');$('queueStatus').value='active';$('queueSort').value='priority';state.shown=100;}
+function startTask(e){
+ e.preventDefault();const task=$('arTask').value;
+ if(task==='imports'&&!state.profile?.perm_admin)return;
+ if(['lookup','overdue'].includes(task)){
+  resetQueue();
+  if(task==='lookup')$('queueStatus').value='all';else $('queueWork').value='overdue';
+  renderQueue();reviewPosition.capture();
+  $('queueSearch').focus();
+ }else if(task==='account'){
+  if($('accountPicker').hidden)$('accountFind').click();else $('accountSearch').focus();
+ }else if(task==='payments'){
+  document.querySelector('.col-tab[data-tab="reconcile"]').click();$('paymentPanel').scrollIntoView({block:'start'});$('paymentReport').focus({preventScroll:true});
+ }else if(['imports','closeout'].includes(task)){
+  document.querySelector('.col-tab[data-tab="'+task+'"]').click();$(task==='imports'?'uploadDetected':'closeoutDate').focus();
+ }
+}
 function bindIntelligence(){
  UploadReview.bind();
+ $('uploadDetected').onchange=e=>prepareUpload('auto',e.target.files[0]);
+ $('importScope').onchange=snapshotEffect;$('importAsOf').oninput=snapshotEffect;
  $('reconcileVerifiedBtn').addEventListener('click',async()=>{if(state.busy)return;state.busy=true;$('reconcileVerifiedBtn').disabled=true;try{const {data,error}=await supabaseClient.rpc('gp_collections_reconcile_now',{});if(error)throw error;await loadAll();message(`Reconciliation complete: ${data.archived} archived · ${data.reopened} reopened · ${data.review} require review.`);}catch(e){message(e.code==='PGRST202'?'Install the automatic Collections SQL update first.':e.message,true);}finally{state.busy=false;$('reconcileVerifiedBtn').disabled=false;}});
 
- $('uploadGlassquest').addEventListener('change',e=>uploadCsv('glassquest',e.target.files[0]));$('importPreview').addEventListener('submit',saveSnapshot);$('cancelImport').addEventListener('click',()=>{state.pendingImport=null;$('importPreview').classList.add('hidden');message('Import preview cancelled.');});
+ $('uploadGlassquest').addEventListener('change',e=>prepareUpload('glassquest',e.target.files[0]));$('importPreview').addEventListener('submit',saveSnapshot);$('cancelImport').addEventListener('click',()=>{state.pendingImport=null;$('importPreview').classList.add('hidden');message('Import preview cancelled.');});
  accountReview.bind();
  $('casePaths').addEventListener('click',e=>{const b=e.target.closest('[data-path]');if(b)setCasePath(b.dataset.path,true);});
  $('guideBack').onclick=()=>setCasePath('',true);$('guideVerified').onclick=()=>setCasePath('verified',true);
@@ -495,17 +573,20 @@ function bindIntelligence(){
   accountReview.open(c,state.accountReviews.get(accountKey(c))?.in_review?'note':'queue',false,[subject,note].filter(Boolean).join(' — '));
  };
  $('manualClearForm').addEventListener('submit',clearFromQueue);
+ $('reportedOnly').onclick=()=>{setCasePath('contact');$('actionType').value='payment_claim';updateActionUI();$('paymentReference').focus();};
  $('manualClearReason').addEventListener('change',updateManualInsurance);
  $('clearVerifiedForm').addEventListener('submit',saveVerified);$('legacyLinkForm').addEventListener('submit',linkLegacy);
- $('resetFilters').addEventListener('click',()=>{['queueSearch','queueMin','queueMax'].forEach(id=>$(id).value='');['queueOverdue','queueWork','queueAging','queueIdentity','queueSource','queueEvidence','queuePriority','queueAge','queueFollowup','queueAssignee'].forEach(id=>$(id).value='all');$('queueStatus').value='active';$('queueSort').value='priority';state.shown=100;renderQueue();reviewPosition.capture();});
+ $('resetFilters').addEventListener('click',()=>{resetQueue();renderQueue();reviewPosition.capture();});
+ $('arStart').onsubmit=startTask;
+
  ['notesSearch','notesCustomer','notesType','notesAuthor','notesCategory','notesFrom','notesTo'].forEach(id=>$(id).addEventListener(/Search|Customer/.test(id)?'input':'change',()=>{state.notesShown=100;renderRegistry();}));$('moreNotes').addEventListener('click',()=>{state.notesShown+=100;renderRegistry();});
  $('exportNotes').addEventListener('click',()=>downloadCollectionCsv(`GLASSPRO-Collections-Notes-${localDay()}.csv`,['Recorded at','Type','Customer','Invoice','Category','Subject','Note','Author ID','Case ID','References'],filteredRegistry().map(r=>[r.created_at,r.registry_type,r.customer_name,r.invoice_number,r.category,r.subject,r.note,r.recorded_by,r.case_id||'',JSON.stringify(r.details||{})])));
- $('exportQueue').addEventListener('click',()=>downloadCollectionCsv(`GLASSPRO-Collections-Queue-${localDay()}.csv`,['Customer','Invoice','Mainstreet balance','QBO balance','GlassQuest baseline','Eligible follow-up amount','Contact review','Days overdue at report date','Work status','Evidence','Invoice match','Invoice age days','Report as of','Follow-up','Assigned employee ID'],filterCases().map(c=>{const a=assessment(c);return[queueCustomer(c),c.invoice_number,a.mainstreet?.open_balance,a.qbo?.open_balance,a.glassquest?.open_balance,a.callAmount,contactStatus(a),a.overdue,c.status,a.label,identitySummary(c),a.age,a.lastReport,c.next_follow_up,c.assigned_to];})));
+ $('exportQueue').addEventListener('click',()=>downloadCollectionCsv(`GLASSPRO-Collections-Queue-${localDay()}.csv`,['Customer','Invoice','Mainstreet balance','QBO balance','GlassQuest baseline','Supported follow-up balance','Contact review','Days overdue at report date','Work status','Evidence','Invoice match','Invoice age days','Report as of','Follow-up','Assigned employee ID','Suggested next step','Reason'],filterCases().map(c=>{const a=assessment(c),step=I.nextStep(c,a,localDay(),state.accountReviews.get(accountKey(c))?.in_review);return[queueCustomer(c),c.invoice_number,a.mainstreet?.open_balance,a.qbo?.open_balance,a.glassquest?.open_balance,a.callAmount,contactStatus(a),a.overdue,c.status,a.label,identitySummary(c),a.age,a.lastReport,c.next_follow_up,c.assigned_to,step.label,step.reason];})));
  document.addEventListener('keydown',e=>{if(e.key!=='Tab'||!state.currentCase)return;const items=[...$('caseOverlay').querySelectorAll('button,input,select,textarea,a[href]')].filter(el=>!el.disabled&&el.getClientRects().length);const first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}});
 }
 function bind(){document.querySelectorAll('.col-tab').forEach(b=>b.addEventListener('click',()=>applyTab(b.dataset.tab)));$('btnSignOut').addEventListener('click',()=>{reviewPosition.forget();GP.signOut(supabaseClient);});$('refreshBtn').addEventListener('click',()=>loadAll().catch(showFailure));
  reviewPosition.fields.forEach(id=>$(id).addEventListener(/Search|Min|Max/.test(id)?'input':'change',()=>{state.shown=100;renderQueue();reviewPosition.capture();}));$('showMore').addEventListener('click',()=>{state.shown+=100;renderQueue();reviewPosition.capture();});
- $('uploadMainstreet').addEventListener('change',e=>uploadCsv('mainstreet',e.target.files[0]));$('uploadQbo').addEventListener('change',e=>uploadCsv('qbo',e.target.files[0]));
+ $('uploadMainstreet').addEventListener('change',e=>prepareUpload('mainstreet',e.target.files[0]));$('uploadQbo').addEventListener('change',e=>prepareUpload('qbo',e.target.files[0]));
  bindIntelligence();
  $('closeoutDate').addEventListener('change',()=>loadCloseout().catch(showFailure));$('exportCloseout').addEventListener('click',exportCloseout);$('printCloseout').addEventListener('click',()=>window.print());
  document.body.addEventListener('click',e=>{const b=e.target.closest('[data-case-id]');if(b){const c=caseById(b.dataset.caseId);if(c)renderCase(c);}});
