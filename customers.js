@@ -37,10 +37,27 @@ async function loadCustomers(append=false){
 function renderCustomerCards(rows){
  $('customerList').innerHTML=rows.map(c=>`<article class="customer-row"><div><h4>${esc(c.display_name)}</h4><p>${esc([c.customer_number?'Customer #'+c.customer_number:null,c.city,c.state_code,c.phone||c.cell,c.email].filter(Boolean).join(' · ')||'Contact details not yet available')}</p><div class="customer-row-info"><span class="col-badge ${c.review_required?'High':c.identity_status==='verified'?'verified':''}">${c.review_required?'Needs review':c.identity_status==='verified'?'Verified profile':c.source_type==='report'?'From reports':'Imported directory'}</span>${c.category?`<span class="col-badge">${esc(c.category)}</span>`:''}${Number(c.active_invoice_count)?`<span class="col-badge">${Number(c.active_invoice_count)} collection invoices</span>`:''}${Number(c.open_quote_count)?`<span class="col-badge">${Number(c.open_quote_count)} open quotes</span>`:''}</div></div><button type="button" class="gp-col-button gp-col-button-quiet" data-customer-id="${esc(c.id)}">Open customer</button></article>`).join('')||'<p class="col-empty">No customers match these filters. Administrators can import the prepared directory or add a customer.</p>';
 }
-function switchCustomerTab(name){document.querySelectorAll('[data-customer-pane]').forEach(el=>el.classList.toggle('hidden',el.dataset.customerPane!==name));document.querySelectorAll('[data-customer-tab]').forEach(el=>{el.classList.toggle('active',el.dataset.customerTab===name);el.setAttribute('aria-selected',String(el.dataset.customerTab===name));});}
+async function loadQuestProfile(host,c){
+ let account=c.customer_number;
+ if(!account){
+  const response=await customerState.client.from('gp_glassquest_profile_accounts').select('account').eq('customer_id',c.id).limit(2);
+  if(customerState.current?.id!==c.id||host.dataset.customer!==c.id)return;
+  if(response.data?.length===1)account=response.data[0].account;
+ }
+ window.GPGlassQuest.mount(host,customerState.client,{mode:account?'account':'name',term:account||c.display_name});
+}
+function switchCustomerTab(name){
+ const host=$('questCustomerRecords'),c=customerState.current;
+ host.hidden=!c||!hasCollections();
+ if(name==='records'&&!host.hidden&&host.dataset.customer!==c.id){
+  host.dataset.customer=c.id;
+  loadQuestProfile(host,c).catch(()=>{if(host.dataset.customer===c.id)host.textContent='Unable to load GlassQuest records. Reopen the customer to retry.';});
+ }
+ document.querySelectorAll('[data-customer-pane]').forEach(el=>el.classList.toggle('hidden',el.dataset.customerPane!==name));document.querySelectorAll('[data-customer-tab]').forEach(el=>{el.classList.toggle('active',el.dataset.customerTab===name);el.setAttribute('aria-selected',String(el.dataset.customerTab===name));});}
 const profileFields={profileName:'display_name',profileNumber:'customer_number',profileCategory:'category',profilePhone:'phone',profileCell:'cell',profileEmail:'email',profileAddress:'address',profileCity:'city',profileState:'state_code',profilePostal:'postal_code',profileHome:'home_phone',profileWork:'work_phone',profileFax:'fax',profileBilling:'billing_code',profileSales:'sales_person'};
 function fillProfile(c){for(const [id,key]of Object.entries(profileFields))$(id).value=c?.[key]||'';$('profileReason').value='';}
 function showCustomerShell(c){
+ delete $('questCustomerRecords').dataset.customer;$('questCustomerRecords').replaceChildren();
  customerState.returnFocus=document.activeElement;customerState.current=c;customerState.events=[];customerState.cases=[];customerState.quotes=[];customerState.aliases=[];customerState.eventShown=100;
  $('customerTitle').textContent=c?.display_name||'New customer';$('customerSubtitle').textContent=c?[c.customer_number?'Customer #'+c.customer_number:null,c.category,c.identity_status==='verified'?'Verified profile':c.review_required?'Source needs review':'Imported source record'].filter(Boolean).join(' · '):'Create a verified customer record';$('customerDialogMessage').textContent='';
  $('customerContact').innerHTML=c?[['Phone',c.phone],['Cell',c.cell],['Email',c.email],['Address',[c.address,c.city,c.state_code,c.postal_code].filter(Boolean).join(', ')],['Fax',c.fax],['Billing / salesperson',[c.billing_code,c.sales_person].filter(Boolean).join(' · ')]].map(([k,v])=>`<div class="col-case-fact"><small>${esc(k)}</small><b>${esc(v||'Not provided')}</b></div>`).join(''):'';
@@ -118,8 +135,16 @@ function bindCustomers(){
  $('aliasForm').onsubmit=e=>{e.preventDefault();const id=customerState.current?.id;if(!id)return;mutate(e.currentTarget,async()=>{await rpc('gp_customer_add_alias',{p_customer_id:id,p_alias:$('aliasName').value,p_reason:$('aliasReason').value});await reloadSelected(id);customerMessage('Verified alias saved and source links refreshed.');});};
  $('recordLinkForm').onsubmit=e=>{e.preventDefault();const id=customerState.current?.id;if(!id)return;mutate(e.currentTarget,async()=>{await rpc('gp_customer_link_record',{p_customer_id:id,p_source:$('linkSource').value,p_record_id:$('linkRecordId').value.trim(),p_reason:$('linkReason').value});await reloadSelected(id);customerMessage('Source record linked with an attributed verification note.');});};
  $('exportDirectory').onclick=async()=>{const filters=currentFilters(),button=$('exportDirectory');button.disabled=true;
-  try{const all=await GP.fetchAllRows(customerState.client.from('gp_customer_directory').select('*').order('display_name').order('id'),1000,50000);
-   download('GLASSPRO-Customer-Directory.csv',['Customer #','Name','Category','Address','City','State','ZIP','Phone','Cell','Email','Review','Review reason','Source document','Source page'],all.filter(c=>K.filterCustomer(c,filters)).map(c=>[c.customer_number,c.display_name,c.category,c.address,c.city,c.state_code,c.postal_code,c.phone,c.cell,c.email,c.review_required,c.review_reason,c.source_document,c.source_page]));
+  try{
+   const all=[];let last=null;
+   for(;;){
+    let query=customerState.client.from('gp_customer_directory').select('id,customer_number,display_name,category,address,city,state_code,postal_code,phone,home_phone,work_phone,cell,fax,email,review_required,review_reason,source_document,source_page,archived,identity_status,active_invoice_count,open_quote_count,shared_note_count').order('id').limit(500);
+    if(last)query=query.gt('id',last);
+    const {data,error}=await query;if(error)throw error;
+    all.push(...data.filter(c=>K.filterCustomer(c,filters)));if(data.length<500)break;last=data.at(-1).id;
+   }
+   all.sort((a,b)=>a.display_name.localeCompare(b.display_name)||a.id.localeCompare(b.id));
+   download('GLASSPRO-Customer-Directory.csv',['Customer #','Name','Category','Address','City','State','ZIP','Phone','Cell','Email','Review','Review reason','Source document','Source page'],all.map(c=>[c.customer_number,c.display_name,c.category,c.address,c.city,c.state_code,c.postal_code,c.phone,c.cell,c.email,c.review_required,c.review_reason,c.source_document,c.source_page]));
   }catch(e){customerMessage(e.message,true);}finally{button.disabled=false;}
  };
  $('exportTimeline').onclick=()=>download('GLASSPRO-Customer-History.csv',['Recorded at','Source','Kind','Title','Note','Author ID','Actor','Reference','Details'],filteredEvents().map(e=>[e.occurred_at,e.source,e.kind,e.title,e.body,e.recorded_by,e.actor_name,e.related_record,JSON.stringify(e.details||{})]));
@@ -127,7 +152,9 @@ function bindCustomers(){
 }
 async function bootCustomers(){bindCustomers();try{
  if(!window.supabase?.createClient)throw Error('Supabase library did not load.');customerState.client=window.supabase.createClient('https://ohddwksazinynqlynycm.supabase.co','sb_publishable_9x19th40YQMjftz2HgbH5Q_rDS4Fw2j');window.supabaseClient=customerState.client;
- const profile=await GP.requireAuth(customerState.client,'customers');if(!profile)return;customerState.profile=profile;$('activeUserName').textContent=profile.employee_name;
+ const profile=await GP.requireAuth(customerState.client,'customers');if(!profile)return;customerState.profile=profile;
+ if(hasCollections()){const host=$('questDirectorySearch');host.hidden=false;window.GPGlassQuest.mount(host,customerState.client);}
+ $('activeUserName').textContent=profile.employee_name;
  document.querySelectorAll('.admin-only').forEach(el=>el.classList.toggle('hidden',!profile.perm_admin));
  $('noteScope').innerHTML='<option value="shared">Shared with customer-facing staff</option>'+(hasCollections()?'<option value="collections">Collections team only</option>':'')+(hasQuotes()?'<option value="quotes">Quote team only</option>':'')+(profile.perm_admin?'<option value="admin">Administrators only</option>':'');
  await Promise.all([loadCustomers(),GP.employeeDirectory(customerState.client).then(staff=>{customerState.staff=staff;})]);customerMessage('');const id=new URLSearchParams(location.search).get('customer');if(id){const c=await customerById(id);if(c)await openCustomer(c);else customerMessage('That customer is not available to this account.',true);}
