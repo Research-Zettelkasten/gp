@@ -57,6 +57,8 @@ function reportReview() {
 }
 function applyTab(name, reportDoc){state.tab=name;$('arStart').hidden=name!=='queue'||!state.caseMap;accountReview.render();
  if(name==='reports' && state.profile) {
+  const archive=$('questRecordSearch');
+  if(!archive.childElementCount||reportDoc)window.GPGlassQuest.mount(archive,supabaseClient,reportDoc?{mode:'invoice',term:String(reportDoc)}:{});
   if(reportDoc) reportReview().searchDoc(reportDoc);
   else reportReview().load();
  }
@@ -321,7 +323,10 @@ function renderCase(c){reviewPosition.opened(c,'invoice');state.returnFocus=docu
    reportLink.textContent=c.invoice_identity?.match_kind==='matched'&&assessment(c).verified?'Review payment for this invoice':'Check report evidence for this invoice';
    reportLink.onclick=()=>{closeCase();applyTab('reports',String(c.invoice_number).replace(/^INV0*(?=\d+$)/i,''));};
    const result=document.createElement('p');result.className='col-secondary';
-   reportLinks.append(result,reportLink);
+   const archive=document.createElement('details'),label=document.createElement('summary'),host=document.createElement('div');
+   label.textContent='GlassQuest invoice and payment records';archive.append(label,host);
+   archive.ontoggle=()=>{if(archive.open&&!host.childElementCount)window.GPGlassQuest.mount(host,supabaseClient,{mode:'invoice',term:String(c.invoice_number),editable:false});};
+   reportLinks.append(result,reportLink,archive);
  }
  void checkInvoiceReview(c);
  $('actionNote').value='';$('actionAmount').value='';

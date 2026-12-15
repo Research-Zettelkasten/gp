@@ -5,7 +5,7 @@ window.GPReportReview = (() => {
   const money = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
   const outcomes = {pending:'Unreviewed', verified:'Confirmed', dismissed:'Ruled out', follow_up:'Follow up', reopened:'Reopened'};
   const scopes = {
-    first: ['ar', 'First review', 3], closures: ['ar','Confirmed findings awaiting payment review'], nameorder: ['ar', 'Name-order matches'], ar: ['ar', 'All A/R findings'], history: ['history', 'Quest invoice history'],
+    first: ['ar', 'First review', 3], closures: ['ar','Confirmed findings awaiting payment review'], nameorder: ['ar', 'Name-order matches'], ar: ['ar', 'All A/R findings'], history: ['history', 'Quest invoice history'], document: ['document','All invoice evidence'],
     conflicts: ['conflicts', 'Conflicting QBO records'], applications: ['applications', 'Quest payments and credits'],
     matches: ['jobs', 'Possible job matches', 1], jobs: ['jobs', 'All quotes and work orders']
   };
@@ -34,7 +34,7 @@ window.GPReportReview = (() => {
     if (clients.has(root)) return clients.get(root);
     const title = el('h3', jobs ? 'Job match review' : 'Report review');
     const dateLine = el('p', '', 'rr-muted');
-    const scope = select((jobs ? ['matches','jobs'] : ['first','closures','nameorder','ar','history','conflicts','applications']).map(k=>[k,scopes[k][1]]));
+    const scope = select((jobs ? ['matches','jobs'] : ['first','closures','nameorder','ar','document','history','conflicts','applications']).map(k=>[k,scopes[k][1]]));
     const status = select([['any','All decisions'],...Object.entries(outcomes)]);
     status.value='pending';
     const progress=el('p','','rr-progress'), receipt=el('p');
@@ -63,7 +63,7 @@ window.GPReportReview = (() => {
     }
     function reset() { page=0;load(); }
     scope.addEventListener('change',()=>{
-      const readonly=['history','applications'].includes(scope.value);
+      const readonly=['history','applications','document'].includes(scope.value);
       status.disabled=readonly||scope.value==='closures';status.value=readonly?'any':scope.value==='closures'?'verified':'pending';reset();
     });status.addEventListener('change',reset);
     search.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(reset,250);});
@@ -81,7 +81,8 @@ window.GPReportReview = (() => {
         const listColumns='id,doc,customer,finding,priority,origin,original,balance,qbo_balance,outcome,doc_date';
         const nameOrder=scope.value==='nameorder';
         function scoped(columns, head=false) {
-          let query=db.from('gp_report_queue').select(columns,{count:'exact',head}).eq('batch_id',b.id).eq('section',section);
+          let query=db.from('gp_report_queue').select(columns,{count:'exact',head}).eq('batch_id',b.id);
+          query=section==='document'?query.in('section',['ar','history','applications','conflicts']):query.eq('section',section);
           if(priority)query=query.lte('priority',priority);
           if(nameOrder)query=query.contains('details',{'Identity cross-check':'Reversed name with matching invoice, date and original amount'});
           if(scope.value==='closures')query=query.eq('payment_candidate',true).is('paid_case_id',null);
@@ -281,7 +282,7 @@ window.GPReportReview = (() => {
         }
       }catch(e){if(req===detailSeq)detail.replaceChildren(button('Close record',closeDetail),el('p',e.message||'Unable to open record.'));}
     }
-    const api={load, searchDoc(doc){scope.value=jobs?'jobs':'ar';status.disabled=false;status.value='any';search.value=String(doc||'');page=0;return load();}};
+    const api={load, searchDoc(doc){scope.value=jobs?'jobs':'document';status.disabled=!jobs;status.value='any';search.value=String(doc||'');page=0;return load();}};
     clients.set(root,api);return api;
   }
   const requests = new WeakMap();
@@ -295,14 +296,23 @@ window.GPReportReview = (() => {
       const raw=String(number).trim().toUpperCase();
       const digits=raw.match(/^(?:INV)?0*(\d+)$/)?.[1];
       const numbers=digits ? [...new Set([raw,digits,'INV'+digits.padStart(7,'0')])] : [raw];
-      let q=db.from('gp_report_queue').select('customer,doc,finding,outcome,priority').eq('batch_id',b.data.id).eq('section',jobs?'jobs':'ar').in('doc',numbers);
-      if(jobs)q=q.eq('origin','Mainstreet quote').eq('priority',1);
-      const res=await q.limit(10);
+      let q=db.from('gp_report_queue').select('section,customer,doc,finding,outcome,priority,balance,details').eq('batch_id',b.data.id).in('doc',numbers);
+      q=jobs?q.eq('section','jobs').eq('origin','Mainstreet quote').eq('priority',1):q.in('section',['ar','history','conflicts']);
+      const res=await q.limit(51);
       if(res.error)return 'unavailable';
       if(!res.data?.length || requests.get(node)!==token)return 'clear';
       const norm=v=>String(v||'').trim().replace(/\s+/g,' ').toUpperCase();
-      const exact=res.data.filter(r=>norm(r.customer)===norm(customer));
-      if(exact.length===1){
+      const exact=res.data.filter(r=>norm(customer) && norm(r.customer)===norm(customer));
+      if(!jobs) {
+        const history=res.data.filter(r=>r.section==='history');
+        const findings=res.data.filter(r=>r.section!=='history');
+        const notes=findings.map(r=>r.finding+' · '+(outcomes[r.outcome]||r.outcome));
+        for(const r of history)notes.push('GlassQuest history · '+r.customer+' · invoice balance '+amount(r.balance));
+        const uncertain=res.data.length>50||exact.length!==res.data.length;
+        if(uncertain)notes.push('Verify the customer and document before using this evidence.');
+        if(uncertain||history.some(r=>r.balance!=null&&Number(r.balance)<=0)||findings.some(r=>r.priority<=5&&!['verified','dismissed'].includes(r.outcome)))onWarning?.();
+        node.textContent=b.data.as_of+' report review · '+notes.join(' · ');
+      } else if(exact.length===1){
         const row=exact[0];node.textContent=b.data.as_of+' report review · '+row.finding+' · '+outcomes[row.outcome];
         if(!jobs && row.priority<=5 && !['verified','dismissed'].includes(row.outcome))onWarning?.();
       } else {

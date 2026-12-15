@@ -28,7 +28,7 @@
 <link rel="manifest" href="glasspro.webmanifest?v=2">
 <script src="gp-push.js?v=1" defer></script>
 <link rel="stylesheet" href="report-review.css?v=20261210guide">
-<script src="report-review.js?v=20261211guide" defer></script>
+<script src="glassquest-records.js?v=20261215"></script><script src="report-review.js?v=20261215records" defer></script>
 </head>
 <body class="gp-app gp-collections">
   <header class="gp-exec-header collection-header">
@@ -99,7 +99,7 @@
       <div class="col-panel"><h4>Possible invoice-number matches with different customer names</h4><p class="col-secondary">These records are intentionally NOT merged. Only reconcile after checking the invoice and customer identity manually.</p><div class="col-table-wrap"><table><thead><tr><th>Invoice</th><th>Mainstreet customer</th><th>QBO customer</th><th>Review</th></tr></thead><tbody id="possibleMatchesTable"></tbody></table></div></div>
       <div class="col-panel"><h4>Negative QBO balances: payments, credit memos and adjustments</h4><p class="col-secondary">A negative open balance may be an unapplied credit or valid accounting entry. Verify how it is applied before contacting customers or correcting records.</p><div class="col-table-wrap"><table><thead><tr><th>Customer</th><th>Transaction</th><th>Reference</th><th>Open credit</th></tr></thead><tbody id="creditsTable"></tbody></table></div></div>
     </section>
-    <section class="col-section hidden" data-pane="reports" aria-label="Report review"><div id="collectionReportReview"></div></section>
+    <section class="col-section hidden" data-pane="reports" aria-label="Report review"><div id="collectionReportReview"></div><section class="col-panel" id="questRecordSearch"></section></section>
     <section class="col-section hidden" data-pane="closeout">
       <div class="col-section-title"><div><h3>Daily collections closeout</h3><p>Today's resolutions, what was confirmed, and exactly what remains to fix in Mainstreet and QBO.</p></div><div class="col-inline-actions"><label class="col-small-label">Report date<input type="date" id="closeoutDate"></label><button class="gp-col-button gp-col-button-primary" type="button" id="exportCloseout">Export daily CSV</button><button class="gp-col-button gp-col-button-quiet" type="button" id="printCloseout">Print</button></div></div>
       <div class="col-summary-strip" id="closeoutSummary"></div><div class="col-panel"><h4>Accounting corrections still needed</h4><div id="pendingList"></div></div>
@@ -185,7 +185,7 @@
     </section>
   </div>
   <script src="collections-account-review.js?v=20261210arplan"></script>
-  <script src="collections-position.js?v=20261210ar"></script><script src="collections.js?v=20261211guide"></script>
+  <script src="collections-position.js?v=20261210ar"></script><script src="collections.js?v=20261215records"></script>
   <script src="gp-pin.js?v=20261112"></script>
 </body>
 </html>
