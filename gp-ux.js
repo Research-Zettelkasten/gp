@@ -3,7 +3,7 @@
 
  const guides={
  'index.html':[
- ['Leave requests','#gpEmployeeLeaveDisclosure',['Expand My Sick & Vacation Time beneath the clock.','Check eligibility and remaining hours. Select dates, type and hours, then submit for approval.']],
+ ['Leave requests','#gpEmployeeLeaveDisclosure',['Expand My Time Off beneath the clock.','Choose dates, leave type and hours. Review the paid and unpaid hours before submitting.']],
  ['Shift history','#recentTimeTable,.gp-shift-export,.gp-week-nav',['Select a payroll week. Review saved shifts.','Use Export for CSV or Print / Save as PDF. Change time format in Display preferences.']],
  ['Time clock','#timeLivePane',['Clock in when work begins. Allow location access if prompted.','Record lunch punches and clock out when finished. Request a correction if necessary.']],
  ['Pay estimate','#timePaycheckPane',['Enter pay details and review the estimate; it is not an official payroll statement.']]],
@@ -11,7 +11,7 @@
  ['Employee accounts','#gpWidgetUserEditor,#gpProvisionModal',['Enter employee details, hire date and permissions. Save the profile.','Use Create Login for eligible unlinked accounts. Keep temporary credentials private.']],
  ['Employee roster','#gpWidgetUserRoster',['Expand the roster to see active employees. Open its nested Inactive & Archived Employees section for former staff.']],
  ['Leave management','#gpAdminLeaveDisclosure',['Choose employee and year. Review vacation and sick eligibility.','Set allotment overrides or grant extra vacation with a reason. Approve, deny or reverse requests.']],
- ['Retroactive leave','#gpWeeklyLeave',['Choose Apply Sick / Vacation Time, employee and actual absence date.','Enter hours to deduct and a reason. Confirm the balance. Leave is separate from worked overtime.']],
+ ['Apply time off','#gpWeeklyLeave',['Choose Apply Time Off, an employee and the date of the absence. Future dates are available.','Enter vacation, sick or unpaid hours and a reason. Confirm the hours to save.']],
  ['Live time monitoring','#gpWidgetLiveTime,#addMissingTimeCard,#editTimeCard',['Select Clock In / Add Shift. Leave clock-out blank for an active shift, or enter both times for a completed shift.','Enter an audit reason.']],
  ['Lunch review','#gpLunchRequestReview,#gpWidgetLunchReview',['Check original punches and employee explanation. Approve or deny with the required reason.']],
  ['Weekly payroll','#gpWidgetTimeHistory,#gpWidgetPayroll,#gpPayrollWeekPicker',['Select the payroll week. Expand employees to review punches.','Use Export Selected Week for CSV or printing. Review paid leave separately.']],

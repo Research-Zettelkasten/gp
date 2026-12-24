@@ -101,6 +101,8 @@ jobs:
           gp_browser_path="$(command -v google-chrome || command -v google-chrome-stable)"
           test -n "$gp_browser_path"
           echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE=$gp_browser_path" >> "$GITHUB_ENV"
+      - name: Future paid and unpaid time off
+        run: node tests/time-off-browser.cjs
       - name: Responsive browser checks
         run: node tests/browser.cjs
       - name: Collections and quote browser workflows
