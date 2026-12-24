@@ -3,13 +3,13 @@
 'use strict';
 const el=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!=null)n.textContent=txt;if(cls)n.className=cls;return n;};
 const today=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(p=>[p.type,p.value]));return p.year+'-'+p.month+'-'+p.day;};
-const types=['vacation','sick'],pretty=s=>s.charAt(0).toUpperCase()+s.slice(1);
+const types=['vacation','sick'],pretty=s=>s==='unpaid'?'Unpaid time off':s.charAt(0).toUpperCase()+s.slice(1);
 const num=v=>Number(v||0).toLocaleString(undefined,{maximumFractionDigits:2});
 function mount({client,getUser,admin=false}){
  const host=document.getElementById(admin?'gpAdminLeave':'gpEmployeeLeave');if(!host)return;
  host.replaceChildren();let busy=false,people=[],allow=[],requests=[],generation=0;
- const title=el('div',null,'card-title');title.append(el('span',admin?'Sick & Vacation Management':'My Sick & Vacation Time'));host.append(title);
- const intro=el('p','Calendar-year leave: five vacation days after one year and one day; two sick days after three years and one day. Approved leave reserves hours. Leave is separate from worked hours.');host.append(intro);
+ const title=el('div',null,'card-title');title.append(el('span',admin?'Time Off Management':'My Time Off'));host.append(title);
+ const intro=el('p','Calendar-year leave: five vacation days after one year and one day; two sick days after three years and one day. Approved paid leave reserves hours. You may request unpaid time off at any balance.');host.append(intro);
  const controls=el('div',null,'gp-leave-controls');host.append(controls);
  function field(parent,label,tag='input',attrs={}){const wrap=el('label',null,'gp-leave-field');wrap.append(el('span',label));const input=el(tag);for(const [k,v] of Object.entries(attrs))input[k]=v;wrap.append(input);parent.append(wrap);return input;}
  function btn(parent,label,handler){const b=el('button',label,'btn-outline');b.type='button';b.addEventListener('click',handler);parent.append(b);return b;}
@@ -37,10 +37,13 @@ function mount({client,getUser,admin=false}){
   submit(bonusForm,'Grant Extra Vacation Time');bonusSave=bonusForm.querySelector('button[type=submit]');bonusSave.disabled=true;
   bonusHours.addEventListener('input',previewBonus);
  }
- const requestForm=form(tools,admin?'Apply leave directly or enter a request':'Request sick or vacation time');
+ const requestForm=form(tools,admin?'Apply time off or enter a request':'Request time off');
  const requestType=typeField(requestForm);
- const start=field(requestForm,'First date','input',{type:'date',required:true,value:today()});
- const end=field(requestForm,'Last date (optional)','input',{type:'date'});
+ option(requestType,'unpaid','Unpaid time off');
+ const payHint=el('p','Any hours your selected balance cannot cover will be shown as unpaid before you confirm.');
+ payHint.style.flex='0 0 100%';requestForm.append(payHint);
+ const start=field(requestForm,'First date','input',{type:'date',required:true,min:'2000-01-01',max:'2100-12-31',value:today()});
+ const end=field(requestForm,'Last date (optional)','input',{type:'date',min:'2000-01-01',max:'2100-12-31'});
  const hours=field(requestForm,'Hours per selected day','input',{type:'number',min:.25,max:24,step:.25,required:true,value:8});
  const weekdays=field(requestForm,'Exclude Saturdays and Sundays','input',{type:'checkbox',checked:true});
  const note=field(requestForm,admin?'Reason / note':'Optional note (no medical details needed)','input',{maxLength:500,required:admin});
@@ -85,13 +88,41 @@ function mount({client,getUser,admin=false}){
  function fillOverride(){if(!admin)return;previewBonus();const a=allow.find(r=>String(r.employee_id)===selected()&&r.leave_type===allowType.value);const y=Number(year.value);allowHours.value=a?Number(a.hours):'';allowDate.value=a?.effective_date?.slice(0,4)===String(y)?a.effective_date:'';allowDate.min=y+'-01-01';allowDate.max=y+'-12-31';allowReason.value='';}
  if(admin){bonusForm.addEventListener('submit',e=>{e.preventDefault();previewBonus();if(bonusSave.disabled)return;const id=selected(),y=validateYear(),a=allow.find(r=>String(r.employee_id)===id&&r.leave_type==='vacation'),h=Number(bonusHours.value),why=bonusReason.value.trim(),name=people.find(p=>String(p.id)===id)?.employee_name;if(!a||!why||!name)return;if(!confirm('Grant '+num(h)+' additional vacation hours to '+name+' for '+y+'?'))return;run(async()=>{const {data,error}=await client.rpc('gp_grant_extra_vacation',{p_employee_id:Number(id),p_year:y,p_hours:h,p_reason:why,p_expected_total:Number(a.hours)});if(error)throw Error(error.message);if(!data?.ok)throw Error('Grant was not confirmed.');bonusHours.value='';bonusReason.value='';});});allowType.addEventListener('change',fillOverride);allowanceForm.addEventListener('submit',e=>{e.preventDefault();run(async()=>{if(!selected())throw Error('Select an employee.');const {error}=await client.from('gp_leave_allowances').upsert({employee_id:Number(selected()),leave_year:validateYear(),leave_type:allowType.value,hours:Number(allowHours.value),effective_date:allowDate.value,reason:allowReason.value.trim()},{onConflict:'employee_id,leave_year,leave_type'});if(error)throw Error(error.message);allowReason.value='';});});employee.addEventListener('change',()=>{bonusHours.value='';bonusReason.value='';render();fillOverride();});}
  requestForm.addEventListener('submit',e=>{e.preventDefault();run(async()=>{
-  const id=selected(),y=validateYear(),first=start.value,last=end.value||first;if(!id||!first||last<first||first.slice(0,4)!==String(y)||last.slice(0,4)!==String(y))throw Error('Select dates within the displayed calendar year. Split requests across years.');
-  const h=Number(hours.value);if(!Number.isFinite(h)||h<=0||h>24)throw Error('Enter valid daily hours.');
-  const rows=[];for(let d=new Date(first+'T12:00:00Z');d<=new Date(last+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1)){if(weekdays.checked&&[0,6].includes(d.getUTCDay()))continue;rows.push({employee_id:Number(id),leave_date:d.toISOString().slice(0,10),leave_type:requestType.value,hours:h,status:admin?mode.value:'pending',employee_note:admin?'':note.value.trim(),decision_note:admin&&mode.value==='approved'?note.value.trim():''});}
-  if(!rows.length)throw Error('No dates selected. Uncheck weekend exclusion if needed.');
-  if(admin&&mode.value==='pending')rows.forEach(r=>r.employee_note=note.value.trim());
-  if(!confirm('Submit '+rows.length+' day(s), '+num(rows.length*h)+' total hours?'))throw Error('Cancelled; no records submitted.');
-  const {error}=await client.from('gp_leave_requests').insert(rows);if(error)throw Error(error.message);note.value='';
+  const requester=current(),id=Number(selected()),first=start.value,last=end.value||first;
+  if(!id||!first||last<first||first<'2000-01-01'||last>'2100-12-31')throw Error('Choose an employee and a valid date range.');
+  const h=Number(hours.value),kind=requestType.value,action=admin?mode.value:'pending',message=note.value.trim();
+  if(!Number.isFinite(h)||h<=0||h>24)throw Error('Enter valid daily hours.');
+  const dates=[];
+  for(let d=new Date(first+'T12:00:00Z');d<=new Date(last+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1)){
+   if(!weekdays.checked||![0,6].includes(d.getUTCDay()))dates.push(d.toISOString().slice(0,10));
+  }
+  if(!dates.length)throw Error('No dates selected. Uncheck weekend exclusion if needed.');
+  const rows=[];
+  let paidTotal=0,unpaidTotal=0,budgetYear,available=0,effectiveDate;
+  for(const date of dates){
+   const y=Number(date.slice(0,4));
+   if(kind!=='unpaid'&&y!==budgetYear){
+    const [entitlements,approved]=await Promise.all([
+     read(client.rpc('gp_leave_entitlements',{p_year:y}).eq('employee_id',id).eq('leave_type',kind)),
+     read(client.from('gp_leave_requests').select('hours').eq('employee_id',id).eq('leave_type',kind).eq('status','approved').gte('leave_date',y+'-01-01').lte('leave_date',y+'-12-31'))
+    ]);
+    if(entitlements.length!==1)throw Error('Could not verify the employee’s paid balance. Refresh and try again.');
+    budgetYear=y;effectiveDate=entitlements[0].effective_date;
+    available=Math.max(0,Math.round((Number(entitlements[0].hours)-approved.reduce((sum,r)=>sum+Number(r.hours),0))*100));
+   }
+   const paid=effectiveDate&&date>=effectiveDate?Math.min(Math.round(h*100),available)/100:0;
+   const unpaid=Math.round((h-paid)*100)/100;
+   available-=Math.round(paid*100);paidTotal+=paid;unpaidTotal+=unpaid;
+   for(const [leave_type,amount] of [[kind,paid],['unpaid',unpaid]]){
+    if(amount>0)rows.push({employee_id:id,leave_date:date,leave_type,hours:amount,status:action,employee_note:action==='pending'?message:'',decision_note:action==='approved'?message:''});
+   }
+  }
+  if(current()!==requester||Number(selected())!==id)throw Error('The selected employee changed. Review and submit again.');
+  const summary=num(paidTotal)+' paid hours and '+num(unpaidTotal)+' unpaid hours';
+  if(!confirm((action==='approved'?'Apply ':'Request ')+summary+' for '+dates.length+' day(s), '+dates[0]+(dates.length>1?' through '+dates[dates.length-1]:'')+'?'))throw Error('Cancelled.');
+  const {error}=await client.from('gp_leave_requests').insert(rows);
+  if(error)throw Error(error.message);
+  year.value=dates[0].slice(0,4);note.value='';
  });});
  function decide(r,next){const reason=admin?prompt('Reason for '+next+' (required):'):null;if(admin&&!reason?.trim())return;if(!admin&&!confirm('Cancel this pending request?'))return;run(async()=>{const {data,error}=await client.from('gp_leave_requests').update({status:next,decision_note:reason?.trim()||''}).eq('id',r.id).eq('status',r.status).select('id');if(error)throw Error(error.message);if(data?.length!==1)throw Error('Request changed; refresh and review.');});}
  year.addEventListener('change',refresh);btn(controls,'Refresh',refresh);
@@ -102,18 +133,19 @@ function mount({client,getUser,admin=false}){
 function mountWeekly({client,getUser,getWeek,onSaved}){
  const host=document.getElementById('gpWeeklyLeave');if(!host||!getUser()?.perm_admin)return;
  host.replaceChildren();
- const heading=el('div',null,'card-title');heading.append(el('span','Approved Sick & Vacation Time — Selected Week'));
- const openButton=el('button','+ Apply Sick / Vacation Time','btn-outline');openButton.type='button';heading.append(openButton);host.append(heading);
- host.append(el('p','Paid leave is recorded separately from clock punches and worked overtime. Use this shortcut for a missed day or partial absence.'));
+ const heading=el('div',null,'card-title');heading.append(el('span','Approved Time Off — Selected Week'));
+ const openButton=el('button','+ Apply Time Off','btn-outline');openButton.type='button';heading.append(openButton);host.append(heading);
+ host.append(el('p','Apply time off for a past or future absence. Approved paid hours reserve the balance for the year of the absence.'));
  const form=el('form',null,'gp-leave-form');form.hidden=true;form.style.display='none';host.append(form);
  function field(label,tag,props){const wrap=el('label',null,'gp-leave-field'),n=el(tag);wrap.append(el('span',label),n);Object.assign(n,props);form.append(wrap);return n;}
  const employee=field('Employee','select',{required:true});
- const date=field('Absence date (past or today)','input',{type:'date',required:true,max:today()});
+ const date=field('Absence date','input',{type:'date',required:true,min:'2000-01-01',max:'2100-12-31'});
  const vac=field('Vacation hours to deduct','input',{type:'number',min:0,max:24,step:.25,value:0,required:true});
  const sick=field('Sick hours to deduct','input',{type:'number',min:0,max:24,step:.25,value:0,required:true});
+ const unpaid=field('Unpaid hours','input',{type:'number',min:0,max:24,step:.25,value:0,required:true});
  const reason=field('Supervisor audit reason','input',{required:true,maxLength:500});
  const availability=el('p');availability.setAttribute('aria-live','polite');availability.style.flex='0 0 100%';form.append(availability);
- const save=el('button','Apply & Deduct Hours','btn btn-navy');save.type='submit';save.disabled=true;form.append(save);
+ const save=el('button','Apply Time Off','btn btn-navy');save.type='submit';save.disabled=true;form.append(save);
  const close=el('button','Cancel','btn-outline');close.type='button';form.append(close);
  const status=el('p');status.setAttribute('role','status');host.append(status);
  const list=el('div',null,'gp-leave-table');host.append(list);
@@ -122,34 +154,43 @@ function mountWeekly({client,getUser,getWeek,onSaved}){
  const read=async q=>{const {data,error}=await q;if(error)throw Error(error.message);return data||[];};
  function datePlus(d,n){const x=new Date(d+'T12:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10);}
  function active(id){return people.find(p=>String(p.id)===String(id)&&p.active===true&&!p.archived_at);}
- function check(){const v=Number(vac.value),s=Number(sick.value);save.disabled=busy||!limits||!employee.value||!date.value||date.value>today()||!Number.isFinite(v)||!Number.isFinite(s)||v<0||s<0||v+s<=0||v+s>24||v>limits.vacation||s>limits.sick;}
+ function check(){
+  const v=Number(vac.value),s=Number(sick.value),u=Number(unpaid.value),total=v+s+u;
+  save.disabled=busy||!limits||limits.id!==employee.value||limits.date!==date.value||
+   !date.validity.valid||![v,s,u].every(n=>Number.isFinite(n)&&n>=0)||
+   total<=0||total>24||v>limits.vacation||s>limits.sick||u>limits.unpaid;
+ }
  async function balances(){
   const token=++balanceToken;limits=null;check();
   const id=employee.value,d=date.value;if(!id||!d){availability.textContent='Select an employee and absence date.';return;}
   availability.textContent='Checking eligibility and remaining hours…';
-  try{const y=Number(d.slice(0,4));const [a,r]=await Promise.all([read(client.rpc('gp_leave_entitlements',{p_year:y})),read(client.from('gp_leave_requests').select('leave_type,hours,leave_date,status').eq('employee_id',id).gte('leave_date',y+'-01-01').lte('leave_date',y+'-12-31').in('status',['approved','pending']))]);if(token!==balanceToken)return;
-   limits={};const messages=[];
+  try{const y=Number(d.slice(0,4));const [a,paid,unpaidDay]=await Promise.all([
+    read(client.rpc('gp_leave_entitlements',{p_year:y}).eq('employee_id',id)),
+    read(client.from('gp_leave_requests').select('leave_type,hours,leave_date,status').eq('employee_id',id).in('leave_type',types).gte('leave_date',y+'-01-01').lte('leave_date',y+'-12-31').in('status',['approved','pending'])),
+    read(client.from('gp_leave_requests').select('leave_type,leave_date').eq('employee_id',id).eq('leave_type','unpaid').eq('leave_date',d).in('status',['approved','pending']))
+   ]);const r=paid.concat(unpaidDay);if(token!==balanceToken)return;
+   limits={id,date:d,unpaid:r.some(x=>x.leave_type==='unpaid'&&x.leave_date===d)?0:24};const messages=[];
    for(const t of types){const ent=a.find(x=>String(x.employee_id)===id&&x.leave_type===t);const used=r.filter(x=>x.leave_type===t&&x.status==='approved').reduce((n,x)=>n+Number(x.hours),0);const duplicate=r.some(x=>x.leave_type===t&&x.leave_date===d);const eligible=!!ent?.effective_date&&d>=ent.effective_date;limits[t]=eligible&&!duplicate?Math.max(0,Number(ent.hours)-used):0;messages.push(pretty(t)+': '+(duplicate?'existing request on this date — review in People & Access':eligible?num(limits[t])+' h available':ent?.effective_date?'not eligible until '+ent.effective_date:'no allowance assigned'));}
-   availability.textContent=messages.join(' · ');check();
+   messages.push(limits.unpaid?'Unpaid time off available':'Unpaid time already entered for this date');availability.textContent=messages.join(' · ');check();
   }catch(e){if(token===balanceToken)availability.textContent='Unable to verify balances: '+e.message;}
  }
  async function refresh(){
   const token=++weekToken,week=getWeek();if(!week)return;
   try{const [profiles,rows]=await Promise.all([read(client.from('app_users').select('id,employee_name,active,archived_at,leave_day_hours').order('employee_name')),read(client.from('gp_leave_requests').select('id,employee_id,leave_date,leave_type,hours,status').eq('status','approved').gte('leave_date',week).lte('leave_date',datePlus(week,6)).order('leave_date'))]);if(token!==weekToken)return;people=profiles;
    const previous=employee.value;employee.replaceChildren();option('','Choose employee…');people.filter(p=>p.active===true&&!p.archived_at).forEach(p=>option(String(p.id),p.employee_name));if(active(previous))employee.value=previous;
-   list.replaceChildren();const v=rows.filter(x=>x.leave_type==='vacation').reduce((n,x)=>n+Number(x.hours),0),s=rows.filter(x=>x.leave_type==='sick').reduce((n,x)=>n+Number(x.hours),0);list.append(el('p','Vacation: '+num(v)+' h · Sick: '+num(s)+' h · Total paid leave: '+num(v+s)+' h (not worked hours)'));
+   list.replaceChildren();const v=rows.filter(x=>x.leave_type==='vacation').reduce((n,x)=>n+Number(x.hours),0),s=rows.filter(x=>x.leave_type==='sick').reduce((n,x)=>n+Number(x.hours),0);list.append(el('p','Vacation: '+num(v)+' h · Sick: '+num(s)+' h · Total paid leave: '+num(v+s)+' h · Unpaid: '+num(rows.filter(x=>x.leave_type==='unpaid').reduce((n,x)=>n+Number(x.hours),0))+' h'));
    if(rows.length){const table=el('table'),head=el('thead'),hr=el('tr');['Employee','Date','Leave type','Hours'].forEach(x=>hr.append(el('th',x)));head.append(hr);table.append(head);const body=el('tbody');rows.forEach(r=>{const tr=el('tr');[people.find(p=>String(p.id)===String(r.employee_id))?.employee_name||'Historical employee',r.leave_date,pretty(r.leave_type),num(r.hours)].forEach(x=>tr.append(el('td',x)));body.append(tr);});table.append(body);list.append(table);}
    else list.append(el('p','No approved leave for this week.'));
    if(!form.hidden)await balances();
   }catch(e){if(token===weekToken){list.replaceChildren(el('p','Unable to load weekly leave: '+e.message));}}
  }
- openButton.addEventListener('click',()=>{form.hidden=false;form.style.display='flex';const w=getWeek();date.max=today();date.value=w&&w<=today()?(datePlus(w,6)<today()?w:today()):today();vac.value='0';sick.value='0';reason.value='';status.textContent='';refresh();});
+ openButton.addEventListener('click',()=>{form.hidden=false;form.style.display='flex';const w=getWeek(),now=today();date.value=w&&(w>now||datePlus(w,6)<now)?w:now;vac.value='0';sick.value='0';unpaid.value='0';reason.value='';status.textContent='';refresh();});
  close.addEventListener('click',()=>{form.hidden=true;form.style.display='none';limits=null;check();});
- employee.addEventListener('change',balances);date.addEventListener('change',balances);vac.addEventListener('input',check);sick.addEventListener('input',check);
- form.addEventListener('submit',async e=>{e.preventDefault();check();if(save.disabled||!getUser()?.perm_admin)return;const id=employee.value,d=date.value,v=Number(vac.value),s=Number(sick.value),why=reason.value.trim(),person=active(id);if(!person||!why){status.textContent='Select an active employee and enter an audit reason.';return;}
-  if(!confirm('Apply '+num(v)+' vacation and '+num(s)+' sick hours to '+person.employee_name+' for '+d+'?'))return;
+ employee.addEventListener('change',balances);date.addEventListener('change',balances);vac.addEventListener('input',check);sick.addEventListener('input',check);unpaid.addEventListener('input',check);
+ form.addEventListener('submit',async e=>{e.preventDefault();check();if(save.disabled||!getUser()?.perm_admin)return;const id=employee.value,d=date.value,v=Number(vac.value),s=Number(sick.value),u=Number(unpaid.value),why=reason.value.trim(),person=active(id);if(!person||!why){status.textContent='Select an active employee and enter an audit reason.';return;}
+  if(!confirm('Apply '+num(v)+' vacation, '+num(s)+' sick and '+num(u)+' unpaid hours to '+person.employee_name+' for '+d+'?'))return;
   busy=true;check();status.textContent='Saving approved leave…';
-  try{const rows=[['vacation',v],['sick',s]].filter(x=>x[1]>0).map(([leave_type,hours])=>({employee_id:Number(id),leave_date:d,leave_type,hours,status:'approved',decision_note:why,employee_note:''}));const {error}=await client.from('gp_leave_requests').insert(rows);if(error)throw Error(error.message);form.hidden=true;form.style.display='none';status.textContent='Applied '+num(v+s)+' leave hours to '+person.employee_name+' for '+d+'.';window.dispatchEvent(new Event('gp-leave-changed'));onSaved?.();}
+  try{const rows=[['vacation',v],['sick',s],['unpaid',u]].filter(x=>x[1]>0).map(([leave_type,hours])=>({employee_id:Number(id),leave_date:d,leave_type,hours,status:'approved',decision_note:why,employee_note:''}));const {error}=await client.from('gp_leave_requests').insert(rows);if(error)throw Error(error.message);form.hidden=true;form.style.display='none';status.textContent='Applied '+num(v+s+u)+' leave hours to '+person.employee_name+' for '+d+'.';window.dispatchEvent(new Event('gp-leave-changed'));onSaved?.(d);}
   catch(e){status.textContent='Leave not confirmed: '+e.message;await balances();}
   finally{busy=false;check();}
  });

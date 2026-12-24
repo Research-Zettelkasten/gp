@@ -675,7 +675,7 @@
 <script>try {document.documentElement.dataset.gpTheme=localStorage.getItem('gp2_theme_default')==='dark'?'dark':'light';} catch(e) {}</script>
 <link rel="stylesheet" href="gp-ux.css?v=20261123b">
 <script src="gp-shift-history.js?v=20261202"></script>
-<script src="gp-ux.js?v=20261210ops" defer></script>
+<script src="gp-ux.js?v=20261224leave" defer></script>
 <script src="gp-time-core.js?v=20261123c"></script>
 <script src="gp-admin-live-correction.js?v=20261209a"></script>
 <script src="gp-admin-live-lunch.js?v=20261209a"></script>
@@ -698,7 +698,7 @@
 <script src="gp-geolocation.js?v=1" defer></script>
 <script src="gp-location-requests.js?v=1" defer></script>
 <link rel="stylesheet" href="gp-location-requests.css?v=1">
-<script src="gp-leave.js?v=20261202f"></script>
+<script src="gp-leave.js?v=20261224leave"></script>
 <style>
 .gp-leave-controls,.gp-leave-balances,.gp-leave-form{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:12px 0}.gp-leave-field{display:flex;flex-direction:column;gap:5px;flex:1 1 150px;min-width:0}.gp-leave-field input:not([type=checkbox]),.gp-leave-field select{width:100%;box-sizing:border-box}.gp-leave-field input[type=checkbox]{align-self:start;width:auto}.gp-leave-balance{flex:1 1 190px;border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-balance strong{font-size:21px}.gp-leave-form{border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-form h4{flex:0 0 100%;margin:0}.gp-leave-table{overflow-x:auto;margin:8px 0 18px}.gp-leave-table td{white-space:normal;min-width:80px}.gp-leave-table button{margin:2px}.gp-leave-panel p{font-size:12px;color:var(--muted)}
 .gp-people-disclosure>summary{cursor:pointer;font-size:15px;font-weight:800;line-height:1.5;color:inherit;padding:2px 0}
@@ -1116,7 +1116,7 @@
         </details>
       </details>
       <details id="gpAdminLeaveDisclosure" class="card gp-people-disclosure" style="order:99">
-        <summary>Sick &amp; Vacation Management</summary>
+        <summary>Time Off Management</summary>
         <section id="gpAdminLeave" class="gp-leave-panel" aria-label="Annual leave management"></section>
       </details>
     </div>
@@ -1964,9 +1964,8 @@
       const same=w.monday===current;
       const label=document.getElementById("gpPayrollWeekLabel");if(label)label.textContent=w.label;
       const dates=document.getElementById("gpPayrollWeekDates");if(dates)dates.textContent=`Monday ${w.monday} through Sunday ${w.sunday}`;
-      const mode=document.getElementById("gpPayrollWeekMode");if(mode){mode.textContent=same?"Current week":"Historical week";mode.className=`badge ${same?"badge-navy":"badge-warn"}`;}
-      const picker=document.getElementById("gpPayrollWeekPicker");if(picker){picker.value=w.monday;picker.max=GP_PAYROLL_WEEKS.today();}
-      const next=document.getElementById("gpPayrollNext");if(next)next.disabled=w.monday>=current;
+      const mode=document.getElementById("gpPayrollWeekMode");if(mode){mode.textContent=same?"Current week":w.monday>current?"Upcoming week":"Historical week";mode.className=`badge ${same?"badge-navy":"badge-warn"}`;}
+      const picker=document.getElementById("gpPayrollWeekPicker");if(picker)picker.value=w.monday;
       const shifts=selectedPayrollShifts();
       const people=new Set(shifts.map(r=>normalizeName(r.employee_name))).size;
       const hours=shifts.reduce((sum,r)=>sum+getShiftHours(r),0);
@@ -1985,7 +1984,6 @@
     window.choosePayrollWeek=function(date){
       if(!GP_PAYROLL_WEEKS.validDate(date))return;
       const monday=GP_PAYROLL_WEEKS.monday(date);
-      if(monday>GP_PAYROLL_WEEKS.monday(GP_PAYROLL_WEEKS.today()))return;
       payrollWeekMonday=monday;GP_PAYROLL_WEEKS.saveWeek(monday);renderAdminUI();gpWeeklyLeave?.refresh();
       if(currentModalEmployeeName && !document.getElementById("employeeBreakdownModal")?.classList.contains("hidden"))openEmployeeBreakdownModal(currentModalEmployeeName);
     };
@@ -3220,7 +3218,7 @@
       window.GP_ANNOUNCEMENTS.mount(supabaseClient, true)?.();
       GP_LOCATION_REQUESTS.mountAdmin({client:supabaseClient, getUser:()=>activeUser});
       window.GP_LEAVE?.mount({client:supabaseClient,getUser:()=>activeUser,admin:true});
-      gpWeeklyLeave=window.GP_LEAVE?.mountWeekly({client:supabaseClient,getUser:()=>activeUser,getWeek:()=>payrollWeekMonday});
+      gpWeeklyLeave=window.GP_LEAVE?.mountWeekly({client:supabaseClient,getUser:()=>activeUser,getWeek:()=>payrollWeekMonday,onSaved:date=>{if(!inSelectedPayrollWeek(date))choosePayrollWeek(date);}});
       gpWeeklyLeave?.refresh();
       document.getElementById("gpWidgetUserRoster").addEventListener("toggle",e=>{if(!e.currentTarget.open)document.getElementById("gpInactiveRosterDisclosure").open=false;});
       startAdminLiveSync();
