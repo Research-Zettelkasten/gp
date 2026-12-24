@@ -222,7 +222,7 @@
 <script src="gp-employee-home.js?v=20261210ops" defer></script>
 <script>try {document.documentElement.dataset.gpTheme=localStorage.getItem('gp2_theme_default')==='dark'?'dark':'light';} catch(e) {}</script>
 <link rel="stylesheet" href="gp-ux.css?v=20261123b">
-<script src="gp-shift-history.js?v=20261202"></script>
+<script src="gp-shift-history.js?v=20261224-leave"></script>
 <script src="gp-ux.js?v=20261224leave" defer></script>
 <script src="gp-time-core.js?v=20261210live"></script>
 <script src="gp-clock-in-change.js?v=20261123e"></script>
@@ -1280,7 +1280,7 @@
     }
     function shiftHistoryClock(value){return GP_SHIFT_HISTORY.format(value,GP_SHIFT_HISTORY.military(activeUser));}
     window.addEventListener('gp:shift-time-format',()=>{if(activeUser)renderHistoryTable();});
-    window.printMyShiftHistory=function(){if(!activeUser)return;const week=employeeWeek||GP_TIME.week();const summary=weekCards.get(week);if(!summary)return showToast("Wait for the selected week to load.");GP_SHIFT_HISTORY.print({rows:summary.rows,start:week,end:GP_TIME.addDays(week,6),user:activeUser});};
+    window.printMyShiftHistory=function(){if(!activeUser)return;const week=employeeWeek||GP_TIME.week();GP_SHIFT_HISTORY.print({client:supabaseClient,start:week,end:GP_TIME.addDays(week,6),user:activeUser});};
     window.exportMyShiftHistory=function(){
       if(!activeUser)return;
       const week=employeeWeek||GP_TIME.week(),rows=weekCards.get(week)?.rows;if(!rows)return showToast("Wait for the selected week to load.");
@@ -1293,9 +1293,8 @@
       const current=GP_TIME.week();if(!employeeWeek||employeeWeekFollowsNow)employeeWeek=current;
       const summary=weekCards.get(employeeWeek),myLogs=summary?.rows||[];
       const dateLabel=day=>new Date(day+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});
-      document.getElementById('empWeekRange').textContent=dateLabel(employeeWeek)+' – '+dateLabel(GP_TIME.addDays(employeeWeek,6))+(employeeWeek===current?' · Current week':' · Previous week');
-      if(document.activeElement!==document.getElementById('empWeekDate'))document.getElementById('empWeekDate').value=employeeWeek;document.getElementById('empWeekDate').max=GP_TIME.day();
-      document.getElementById('empWeekNext').disabled=employeeWeek>=current;
+      document.getElementById('empWeekRange').textContent=dateLabel(employeeWeek)+' – '+dateLabel(GP_TIME.addDays(employeeWeek,6))+(employeeWeek===current?' · Current week':employeeWeek>current?' · Upcoming week':' · Previous week');
+      if(document.activeElement!==document.getElementById('empWeekDate'))document.getElementById('empWeekDate').value=employeeWeek;
       setClockText('empWeekHours',summary?summary.hours.toFixed(2)+' hrs':'—');
       setClockText('empWeekShifts',summary?String(myLogs.length):'—');setClockText('empWeekReviews',summary?String(summary.review):'—');setClockText('empWeekFooter',summary?summary.hours.toFixed(2):'—');
       if(!summary)setClockText('empWeekLive','');
@@ -1309,7 +1308,7 @@
         ${r.auto_clocked_out?'<div class="badge badge-warn">Automatic clock-out</div>':''}
         ${r.clock_out_review_status==='pending'?'<div class="badge badge-warn">Clock-out pending manager review</div>':r.clock_out_review_status==='approved'?'<div class="badge badge-ok">Clock-out reviewed</div>':''}
         ${r.lunch_review_status==='pending'?'<div class="badge badge-warn">No lunch — pending manager review</div>':r.lunch_review_status==='rejected'?'<div class="badge badge-issue">Lunch exception rejected — contact manager</div>':r.lunch_review_status==='approved'?'<div class="badge badge-ok">No lunch approved</div>':''}</td><td class="mono" style="font-weight:800;">${format00(r.decimal_hours)}</td></tr>`;
-      }).join('')||'<tr><td colspan="4" style="text-align:center;color:var(--muted);">'+(summary?'No completed shifts for this week. Use Previous week or Jump to a date to view earlier records.':weekErrors.has(employeeWeek)?'Could not load this week. Select it again to retry.':'Loading this week’s shifts…')+'</td></tr>';
+      }).join('')||'<tr><td colspan="4" style="text-align:center;color:var(--muted);">'+(summary?'No completed shifts for this week. Approved time off appears in the print report.':weekErrors.has(employeeWeek)?'Could not load this week. Select it again to retry.':'Loading this week’s shifts…')+'</td></tr>';
       if(tbody._gpMarkup!==markup){tbody._gpMarkup=markup;tbody.innerHTML=markup;}
     }
 
@@ -1355,9 +1354,9 @@
     window.addEventListener("DOMContentLoaded", async function() {
 
       document.getElementById('empWeekPrevious').onclick=()=>selectEmployeeWeek(GP_TIME.addDays(employeeWeek||GP_TIME.week(),-7));
-      document.getElementById('empWeekNext').onclick=()=>{const next=GP_TIME.addDays(employeeWeek||GP_TIME.week(),7);if(next<=GP_TIME.week())selectEmployeeWeek(next);};
+      document.getElementById('empWeekNext').onclick=()=>selectEmployeeWeek(GP_TIME.addDays(employeeWeek||GP_TIME.week(),7));
       document.getElementById('empWeekCurrent').onclick=()=>selectEmployeeWeek(GP_TIME.day(),true);
-      document.getElementById('empWeekDate').onchange=e=>{if(GP_TIME.validDay(e.target.value)&&e.target.value<=GP_TIME.day())selectEmployeeWeek(e.target.value);};
+      document.getElementById('empWeekDate').onchange=e=>{if(GP_TIME.validDay(e.target.value))selectEmployeeWeek(e.target.value);};
 
 
 

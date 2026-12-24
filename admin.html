@@ -674,7 +674,7 @@
 <script src="gp-accounting-bridge.js?v=20261112e"></script>
 <script>try {document.documentElement.dataset.gpTheme=localStorage.getItem('gp2_theme_default')==='dark'?'dark':'light';} catch(e) {}</script>
 <link rel="stylesheet" href="gp-ux.css?v=20261123b">
-<script src="gp-shift-history.js?v=20261202"></script>
+<script src="gp-shift-history.js?v=20261224-leave"></script>
 <script src="gp-ux.js?v=20261224leave" defer></script>
 <script src="gp-time-core.js?v=20261123c"></script>
 <script src="gp-admin-live-correction.js?v=20261209a"></script>
@@ -3185,7 +3185,7 @@
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     }
 
-    window.printTimeHistory = function(){if(!activeUser?.perm_admin)return;GP_SHIFT_HISTORY.print({rows:selectedPayrollShifts(),start:payrollWeekMonday,end:GP_PAYROLL_WEEKS.range(payrollWeekMonday).sunday,user:activeUser,admin:true,getHours:getShiftHours,compareNames:compareShiftHistoryNames});};
+    window.printTimeHistory = function(){if(!activeUser?.perm_admin)return;GP_SHIFT_HISTORY.print({client:supabaseClient,start:payrollWeekMonday,end:GP_PAYROLL_WEEKS.range(payrollWeekMonday).sunday,user:activeUser,admin:true,getHours:getShiftHours,compareNames:compareShiftHistoryNames});};
     window.exportTimeCSV = function() {
       downloadCSV(`GlassPro_TimeLogs_${payrollWeekMonday}_to_${GP_PAYROLL_WEEKS.range(payrollWeekMonday).sunday}.csv`, ["Date", "Employee", "Department", "In", "Out", "Lunch Out", "Lunch Back", "Break Mins", "Hours", "Geotag", "Notes", "Lunch Review", "No-Lunch Reason", "Manager Note", "Reviewed At", "Sunday overnight — review payroll boundary"],
         selectedPayrollShifts().map(r => [r.work_date, r.employee_name, r.department, r.clock_in ? shiftHistoryClock(r.clock_in) : "", r.clock_out ? shiftHistoryClock(r.clock_out) : "", r.lunch_out_time ? shiftHistoryClock(r.lunch_out_time) : "", r.lunch_in_time ? shiftHistoryClock(r.lunch_in_time) : "", r.break_minutes || 0, format00(getShiftHours(r)), r.clock_in_location || "", r.notes || "",r.lunch_review_status||"",r.no_lunch_reason||"",r.lunch_review_note||"",r.lunch_reviewed_at||"",r.work_date===GP_PAYROLL_WEEKS.range(payrollWeekMonday).sunday&&r.clock_in&&r.clock_out&&to24HourTime(r.clock_out)<to24HourTime(r.clock_in)?"REVIEW":""]));

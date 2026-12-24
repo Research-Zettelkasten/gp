@@ -55,6 +55,12 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  await page.clock.resume();
  await page.locator('#empWeekCurrent').click();
  await page.locator('#empWeekPrevious').click();assert.equal(await page.locator('#empWeekHours').textContent(),'7.50 hrs');await page.locator('#empWeekCurrent').click();await page.clock.fastForward(60000);await page.locator('#empWeekRange').filter({hasText:'Nov 23, 2026'}).waitFor();assert.equal(await page.locator('#empWeekHours').textContent(),'0.00 hrs','Eastern Monday starts a fresh current week while browser is still Sunday');assert.match(await page.locator('#empOvertimeText').textContent(),/00\.00/);await page.locator('#empWeekPrevious').click();assert.equal(await page.locator('#empWeekHours').textContent(),'15.00 hrs','previous week remains intact');
+ await page.locator('#empWeekDate').fill('2027-01-08');
+ await page.locator('#empWeekDate').dispatchEvent('change');
+ await page.locator('#empWeekRange').filter({hasText:/Jan 4, 2027.*Upcoming week/}).waitFor();
+ await page.locator('#empWeekNext').click();
+ await page.locator('#empWeekRange').filter({hasText:/Jan 11, 2027.*Upcoming week/}).waitFor();
+ await page.locator('#empWeekCurrent').click();
  await page.locator('#empWeekDate').fill('2026-11-10');await page.locator('#empWeekDate').dispatchEvent('change');assert.equal(await page.locator('#empWeekHours').textContent(),'7.50 hrs');await page.locator('#empWeekCurrent').click();await page.locator('#empWeekPrevious').click();fs.mkdirSync('test-results',{recursive:true});await page.screenshot({path:'test-results/employee-week-desktop.png',fullPage:true,animations:'disabled'});await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth&&parseFloat(getComputedStyle(document.body).paddingLeft)===0);await page.screenshot({path:'test-results/employee-week-mobile.png',fullPage:true,animations:'disabled'});
  // Hold the Auth reply across a page navigation and inspect what the employee can actually see.
  const entry=await context.newPage(),loginSelector='#loginScreen';
