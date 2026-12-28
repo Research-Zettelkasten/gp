@@ -15,6 +15,42 @@ function military(user){try{return localStorage.getItem('gp_shift_history_time_f
 function dateLabel(s){return /^\d{4}-\d{2}-\d{2}$/.test(s||'')?new Date(s+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'}):String(s||'');}
 const leaveTypes = {sick:'Paid sick leave',vacation:'Paid vacation',unpaid:'Unpaid leave'};
 
+// Only translate known time-clock messages. Keep free text, including names and reasons.
+function noteLines(shift) {
+ const lines=[];
+ let text=String(shift.notes||'').trim();
+ const edits={EDIT:'Edited',ADDED:'Added'};
+ for(let m; (m=text.match(/^\[ADMIN (EDIT|ADDED) by ([^:\[\]\n]+): ([^\[\]]+)\]\s*/)); ){
+  lines.push([edits[m[1]]+' by '+m[2].trim(),m[3].trim()]);
+  text=text.slice(m[0].length);
+ }
+ const clockOut=text.match(/^\[ADMIN CLOCK OUT by ([^\[\]\n]+)\]\s*([\s\S]*)$/);
+ if(clockOut)lines.push(['Clocked out by '+clockOut[1].trim(),clockOut[2].trim()]);
+ else if(text&&text!=='Employee clock-out'){
+  const defaults={
+   'Missed 12:01 AM Eastern cutoff: default clock-out recorded as 5:00 PM on the clock-in date; manager review required.':'Missed cutoff. Default clock-out 5:00 PM ET.',
+   'Emergency shift automatically ended at 7:30 AM Eastern the next day; manager review required.':'Emergency shift ended at 7:30 AM ET the next day.'
+  };
+  if(Object.hasOwn(defaults,text)){
+   const hasReview=shift.clock_out_review_status&&shift.clock_out_review_status!=='not_required';
+   text=defaults[text]+(hasReview?'':' Manager review required.');
+  }
+  lines.push(['',text]);
+ }
+ return lines;
+}
+
+function reviewFlags(shift) {
+ const flags=[];
+ if(shift.auto_clocked_out)flags.push('Automatic clock-out');
+ const statuses={pending:'pending review',approved:'approved',rejected:'rejected',denied:'denied'};
+ for(const [label,status] of [['Clock-out',shift.clock_out_review_status],['Lunch',shift.lunch_review_status]]){
+  if(status&&status!=='not_required')flags.push(label+' '+(Object.hasOwn(statuses,status)?statuses[status]:String(status).replaceAll('_',' ')));
+ }
+ if(shift.clock_in_correction_id)flags.push('Clock-in correction approved');
+ return flags;
+}
+
 async function weeklyRecords(client, start, end, user, admin) {
  let shifts=client.from('time_logs').select('*').gte('work_date',start).lte('work_date',end).order('id');
  let leave=client.from('gp_leave_requests').select('id,employee_id,leave_date,leave_type,hours')
@@ -95,7 +131,9 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
   .roster-totals th:not(:first-child){text-align:right}.roster-totals tr > :nth-child(6){font-weight:bold;border-left:2px solid #435a70}
   .week-summary{margin:14px 0 20px;break-inside:avoid}.week-summary h2{margin:0 0 4px}.week-summary td{font-size:15px;font-weight:bold}
   .employee-block{margin:14px 0 18px}.employee-name{margin:0 0 6px;border-bottom:1px solid #7e91a1;padding-bottom:3px}
-  .shift-note td{font-size:11px;color:#405265;padding:3px 6px}.with-note{break-after:avoid}.shift-note{break-before:avoid}.rows tbody tr:nth-child(even){background:#f7f9fb}.rows th{vertical-align:bottom}.rows td,.totals td{font-variant-numeric:tabular-nums}
+  .shift-note td{font-size:12px;line-height:1.35;color:#253548;padding:4px 8px 5px;border-top:0;border-left:2px solid #a7b7c6}
+  .shift-note p{margin:0;white-space:pre-line;overflow-wrap:anywhere}.shift-note p+p{margin-top:2px}
+  .shift-note .note-label{margin-right:.5em}.shift-note .note-context{font-size:11px;color:#45566a}.with-note{break-after:avoid}.shift-note{break-before:avoid}.rows tbody tr:nth-child(even){background:#f7f9fb}.rows th{vertical-align:bottom}.rows td,.totals td{font-variant-numeric:tabular-nums}
   .rows .context th,.totals caption{font-size:11px;color:#43566b;font-weight:600;background:white;text-align:left;padding:3px 0;border:none}
   .small-block{break-inside:avoid}.leave-box{break-inside:avoid}
   .department{font-size:19px;border-bottom:2px solid #667f92;padding-bottom:3px}.leave-entry td:nth-child(2){font-weight:bold}
@@ -171,6 +209,23 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
   if(showLabel)table.createCaption().textContent=label;
   cells(body,totalValues(t));
  }
+ function appendShiftNotes(shiftRow,shift,columnCount){
+  const lines=noteLines(shift),flags=reviewFlags(shift),location=String(shift.clock_in_location||'').trim();
+  if(!lines.length&&!flags.length&&!location)return;
+  shiftRow.classList.add('with-note');
+  const noteRow=add('tr','',shiftRow.parentNode);noteRow.className='shift-note';
+  const cell=add('td','',noteRow);cell.colSpan=columnCount;
+  for(const [label,reason] of lines){
+   const line=add('p','',cell);
+   if(label)add('strong',label,line).className='note-label';
+   line.append(d.createTextNode((label&&reason?' ':'')+reason));
+  }
+  if(flags.length)add('p',flags.join(' · '),cell).className='note-context';
+  if(location){
+   const line=add('p','',cell);line.className='note-context';
+   add('strong','Clock-in location',line).className='note-label';line.append(d.createTextNode(' '+location));
+  }
+ }
  function employee(parent,g,t){
   parent=add('section','',parent);parent.className='employee-block';
   if(g.shifts.length+g.leave.length<=7&&detailLevel.value==='review')parent.classList.add('small-block');
@@ -198,16 +253,10 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
     }else{
      const value=hundredths(r);
      const punches=[r.clock_in,r.clock_out,r.lunch_out_time,r.lunch_in_time].map(time=>format(time,clock.value==='24'));
-     const notes=[r.clock_in_location,r.auto_clocked_out?'Automatic clock-out':'',r.clock_out_review_status?'Clock-out review: '+r.clock_out_review_status:'',r.lunch_review_status&&r.lunch_review_status!=='not_required'?'Lunch review: '+r.lunch_review_status:'',r.clock_in_correction_id?'Approved clock-in correction':'',r.notes].filter(Boolean).join(' | ');
      const times=full?punches:[punches.slice(0,2).join(' – ')];
      const row=cells(body,[dateLabel(date),...(inline?['Worked shift']:[]),...times,String(Number(r.break_minutes)||0),duration(value)]);
      row.cells[amountIndex].className='amount';
-     if(full&&notes){
-      row.className='with-note';
-      const noteRow=add('tr','',body);noteRow.className='shift-note';
-      const note=add('td','',noteRow);note.colSpan=columns.length;
-      add('strong','Location / review notes  ',note);note.append(d.createTextNode(notes));
-     }
+     if(full)appendShiftNotes(row,r,columns.length);
     }
    }
   }

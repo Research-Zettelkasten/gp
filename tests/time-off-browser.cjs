@@ -111,6 +111,10 @@ async function checkWeeklyPrint(page) {
       };
       return q;
     }};
+    Object.assign(tables.time_logs[0],{notes:'Employee clock-out',clock_out_review_status:'not_required',lunch_review_status:'not_required'});
+    Object.assign(tables.time_logs[1],{notes:'[ADMIN EDIT by Pat: Corrected lunch.] [ADMIN ADDED by Lee: Missing punch.] Employee clock-out',lunch_review_status:'approved',clock_in_location:'Main shop'});
+    Object.assign(tables.time_logs[2],{notes:'[ADMIN CLOCK OUT by Pat] Left for a site visit.',clock_out_review_status:'pending'});
+    Object.assign(tables.time_logs[3],{notes:'Gate code changed | call dispatch.\nUse <side door>.'});
     window.calendarClient=client;
     window.printFixture = admin => GP_SHIFT_HISTORY.print({client,user:people[0],admin,
       start:'2026-12-21',end:'2026-12-27'});
@@ -141,6 +145,14 @@ async function checkWeeklyPrint(page) {
   await admin.getByLabel('Report detail').selectOption('full');
   await stream.getByRole('columnheader',{name:'Lunch out',exact:true}).waitFor();
   assert.equal(await stream.locator('thead tr.context').count(),1);
+  const notes=stream.locator('.shift-note');
+  assert.equal(await notes.count(),3);
+  assert.deepEqual(await notes.nth(0).locator('p').allTextContents(),[
+    'Edited by Pat Corrected lunch.','Added by Lee Missing punch.','Lunch approved','Clock-in location Main shop'
+  ]);
+  assert.deepEqual(await notes.nth(1).locator('p').allTextContents(),['Clocked out by Pat Left for a site visit.','Clock-out pending review']);
+  assert.equal(await notes.nth(2).locator('p').textContent(),'Gate code changed | call dispatch.\nUse <side door>.');
+  assert.equal(await stream.getByText(/not_required|Employee clock-out|Location \/ review notes/).count(),0);
   await admin.getByLabel('Report detail').selectOption('summary');
   assert.deepEqual(await totals(admin,'Employee totals for Shop'),['Sam Green','32:00','2:00','4:00','2:00','38:00','40:00']);
   assert.equal(await admin.getByLabel('Approved time off',{exact:true}).isDisabled(),true);
