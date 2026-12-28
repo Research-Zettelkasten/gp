@@ -26,7 +26,7 @@ async function weeklyRecords(client, start, end, user, admin) {
  }
  const [rows,absences,profiles]=await Promise.all([
   GP.fetchAllRows(shifts), GP.fetchAllRows(leave),
-  admin?GP.fetchAllRows(client.from('app_users').select('id,auth_user_id,employee_name').order('id')):[user]
+  admin?GP.fetchAllRows(client.from('app_users').select('id,auth_user_id,employee_name,department').order('id')):[user]
  ]);
  return {rows:admin?rows:GP_TIME.summary(rows,user,start).rows,absences,profiles};
 }
@@ -45,7 +45,7 @@ function employeeGroups(rows,absences,profiles){
   if(!groups.has(key)){
    const duplicate=(byName.get(normalized(name))||[]).length>1;
    const suffix=duplicate?(profile?' (profile '+profile.id+')':' (unlinked timecard)'):'';
-   groups.set(key,{name:(name||'Unknown employee')+suffix,shifts:[],leave:[]});
+   groups.set(key,{name:(name||'Unknown employee')+suffix,department:profile?.department||'',shifts:[],leave:[]});
   }
   return groups.get(key);
  }
@@ -77,52 +77,191 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
  }
  if(p.closed)return;
  d.body.replaceChildren();
- const style=d.createElement('style');style.textContent='@page{size:letter landscape;margin:0.45in}*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#17202a;background:#fff;margin:24px}h1{font-size:22px;margin:0 0 6px}h2{font-size:15px;margin:20px 0 6px;break-after:avoid}p{margin:5px 0 12px}table{width:100%;border-collapse:collapse;margin-bottom:10px;table-layout:fixed}th,td{border:1px solid #c7cdd4;text-align:left;padding:6px;vertical-align:top;overflow-wrap:anywhere}th{background:#edf0f3;font-size:11px}thead{display:table-header-group}tr{break-inside:avoid}tfoot{font-weight:bold}button{padding:8px 14px;margin-bottom:18px;cursor:pointer}.muted{color:#495463}.total{font-weight:bold;font-size:14px}@media print{body{margin:0}button{display:none}h2{break-after:avoid}}';d.head.append(style);
- const add=(tag,t,parent=d.body)=>{const n=d.createElement(tag);n.textContent=t;parent.append(n);return n;};
- const b=add('button','Print / Save as PDF');b.type='button';b.addEventListener('click',()=>p.print());
- add('h1','GLASSPRO | Weekly Time Report');
- add('p',dateLabel(start)+' – '+dateLabel(end)+' · Eastern time · '+(military(user)?'24-hour clock':'AM/PM clock'));
- if(!admin)add('p','Employee: '+user.employee_name);
- add('p','Paid hours include completed shifts and approved sick and vacation hours. Total hours also include approved unpaid leave.').className='muted';
- const hours=r=>{const n=Number(getHours?getHours(r):r.decimal_hours);return Number.isFinite(n)?n:0;},fmt=v=>format(v,military(user));
- const zero=()=>({worked:0,sick:0,vacation:0,unpaid:0});
- const grand=zero();
- function totals(label,t){
-  const table=add('table',''),head=add('tr','',add('thead','',table));
-  ['Worked','Paid sick','Paid vacation','Unpaid leave','Paid hours','Total hours'].forEach(v=>add('th',v,head));
-  const tr=add('tr','',add('tbody','',table)),paid=t.worked+t.sick+t.vacation;
-  for(const value of [t.worked,t.sick,t.vacation,t.unpaid,paid,paid+t.unpaid])add('td',(value/100).toFixed(2),tr);
-  table.setAttribute('aria-label',label);
+ const add=(tag,text,parent=d.body)=>{
+  const node=d.createElement(tag);node.textContent=text;parent.append(node);return node;
+ };
+ const style=add('style','',d.head);
+ style.textContent=`
+  *{box-sizing:border-box}body{font:13px/1.4 Arial,sans-serif;color:#172a3d;background:white;margin:24px}
+  h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:20px 0 6px}h3{font-size:14px;margin:10px 0 5px}p{margin:4px 0 12px}
+  table{width:100%;border-collapse:collapse;margin:0 0 10px;table-layout:fixed}th,td{border:1px solid #c7cdd4;text-align:left;padding:5px;vertical-align:top;overflow-wrap:anywhere}
+  th{background:#edf0f3;font-size:11px}thead{display:table-header-group}tr{break-inside:avoid}
+  .tools{padding:14px 16px;margin-bottom:22px;background:#f2f6fa;border:1px solid #cbd6e1;border-radius:8px;display:flex;flex-wrap:wrap;align-items:end;gap:10px}
+  .tools label{display:grid;gap:4px;font-weight:600;font-size:12px}.tools input,.tools select,.tools button{font:inherit;padding:6px 8px;border:1px solid #aab9c8;border-radius:4px;background:white}
+  .tools button{cursor:pointer;font-weight:bold;color:white;background:#173954}.muted{color:#485668}
+  .leave-box{border:1px solid #9eafbd;border-left:3px solid #577188;padding:6px 9px;margin:8px 0 12px}.leave-box table{margin:0}.leave-box h3{margin:0 0 4px}
+  .amount{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .totals{break-inside:avoid}.totals :is(th,td){text-align:right}.totals td{font-variant-numeric:tabular-nums}.totals tr > :nth-child(5){font-weight:bold;border-left:2px solid #435a70}
+  .roster-totals th:not(:first-child){text-align:right}.roster-totals tr > :nth-child(6){font-weight:bold;border-left:2px solid #435a70}
+  .week-summary{margin:14px 0 20px;break-inside:avoid}.week-summary h2{margin:0 0 4px}.week-summary td{font-size:15px;font-weight:bold}
+  .employee-block{margin:14px 0 18px}.employee-name{margin:0 0 6px;border-bottom:1px solid #7e91a1;padding-bottom:3px}
+  .shift-note td{font-size:11px;color:#405265;padding:3px 6px}.with-note{break-after:avoid}.shift-note{break-before:avoid}.rows tbody tr:nth-child(even){background:#f7f9fb}.rows th{vertical-align:bottom}.rows td,.totals td{font-variant-numeric:tabular-nums}
+  .rows .context th,.totals caption{font-size:11px;color:#43566b;font-weight:600;background:white;text-align:left;padding:3px 0;border:none}
+  .small-block{break-inside:avoid}.leave-box{break-inside:avoid}
+  .department{font-size:19px;border-bottom:2px solid #667f92;padding-bottom:3px}.leave-entry td:nth-child(2){font-weight:bold}
+  @media print{body{margin:0;font-size:10pt}.tools{display:none}h1,h2,h3{break-after:avoid}th,td{padding:4px}}
+ `;
+ const pageStyle=add('style','',d.head);
+ const controls=add('section',''); controls.className='tools';controls.setAttribute('aria-label','Print options');
+ const wrap=(label,tag)=>{
+  const field=add('label','',controls);add('span',label,field);
+  const input=add(tag,'',field);input.setAttribute('aria-label',label);return input;
+ };
+ const account=user.auth_user_id||user.id;
+ const prefKey='gp_weekly_print_'+(admin?'management_':'employee_')+String(account);
+ let saved={};
+ try{saved=JSON.parse(localStorage.getItem(prefKey))||{};}catch{}
+ function select(label,choices,fallback){
+  const s=wrap(label,'select');
+  for(const [value,text] of choices){const o=add('option',text,s);o.value=value;}
+  if(choices.some(([v])=>v===fallback))s.value=fallback;
+  return s;
  }
+ const title=wrap('Organization name','input');title.maxLength=80;
+ title.value=typeof saved.title==='string'?saved.title.slice(0,80):'GLASSPRO';
+ const grouping=admin?select('Group report by',[['employee','Employee'],['department','Department, then employee']],saved.grouping):null;
  const compare=compareNames||((a,b)=>a.localeCompare(b));
- for(const g of groups.sort((a,b)=>compare(a.name,b.name))){
-  const list=g.shifts.sort((a,b)=>String(a.work_date).localeCompare(String(b.work_date))||format(a.clock_in,true).localeCompare(format(b.clock_in,true)));
-  const t=zero();
-  t.worked=list.reduce((n,r)=>n+Math.round(hours(r)*100),0);
-  add('h2',g.name+(list[0]?.department?' — '+list[0].department:''));
-  if(list.length){
-   const table=add('table',''),head=add('thead','',table),hr=add('tr','',head);
-   ['Date','Clock in','Clock out','Lunch out','Lunch back','Unpaid break (min)','Worked hours','Location / review notes'].forEach((v,i)=>{const th=add('th',v,hr);th.style.width=i===7?'32%':i===0?'12%':i===5?'8%':i===6?'8%':'10%';});
-   const body=add('tbody','',table);
-   for(const r of list){const tr=add('tr','',body),notes=[r.clock_in_location,r.auto_clocked_out?'Automatic clock-out':'',r.clock_out_review_status?'Clock-out review: '+r.clock_out_review_status:'',r.lunch_review_status&&r.lunch_review_status!=='not_required'?'Lunch review: '+r.lunch_review_status:'',r.clock_in_correction_id?'Approved clock-in correction':'',r.notes].filter(Boolean).join(' | ');
-    [dateLabel(r.work_date),fmt(r.clock_in),fmt(r.clock_out),fmt(r.lunch_out_time),fmt(r.lunch_in_time),String(Number(r.break_minutes)||0),hours(r).toFixed(2),notes||'—'].forEach(v=>add('td',v,tr));
-   }
-  }
-  if(g.leave.length){
-   const table=add('table',''),hr=add('tr','',add('thead','',table)),body=add('tbody','',table);
-   ['Date','Approved time off','Hours'].forEach(v=>add('th',v,hr));
-   for(const r of g.leave.sort((a,b)=>a.leave_date.localeCompare(b.leave_date)||a.leave_type.localeCompare(b.leave_type))){
-    const value=Math.round(Number(r.hours)*100),tr=add('tr','',body);
-    t[r.leave_type]+=value;
-    [dateLabel(r.leave_date),leaveTypes[r.leave_type],(value/100).toFixed(2)].forEach(v=>add('td',v,tr));
-   }
-  }
-  totals('Employee totals for '+g.name,t);
-  for(const k of Object.keys(grand))grand[k]+=t[k];
+ for(const g of groups){
+  g.shifts.sort((a,b)=>String(a.work_date).localeCompare(String(b.work_date))||format(a.clock_in,true).localeCompare(format(b.clock_in,true)));
+  g.department=g.department||g.shifts.find(r=>r.department)?.department||'Unassigned department';
  }
- if(!groups.length)add('p','No completed shifts or approved time off in this week.');
- if(admin||!groups.length){add('h2','Weekly totals');totals('Weekly totals',grand);}
- p.focus();
+ const deptNames=[...new Set(groups.map(g=>g.department))].sort((a,b)=>a.localeCompare(b));
+ const filter=admin?select('Employee department',[['','All departments'],...deptNames.map(n=>[n,n])],''):null;
+ const layout=select('Approved time off',[['separate','Separate box'],['inline','In date order with shifts']],saved.layout);
+ const detailLevel=select('Report detail',[['review','Weekly review'],['summary','Employee totals only'],['full','Full punches and notes']],saved.detailLevel);
+ const unit=select('Hour format',[['decimal','Decimal hours (7.50)'],['minutes','Hours and minutes (7:30)']],saved.unit);
+ const clock=select('Clock times',[['12','AM/PM'],['24','24-hour']],saved.clock||(military(user)?'24':'12'));
+ const orientation=select('Page orientation',[['landscape','Landscape'],['portrait','Portrait']],saved.orientation);
+ const button=add('button','Print / Save as PDF',controls);button.type='button';button.addEventListener('click',()=>p.print());
+ const report=add('main','');
+ const numericHours=r=>{const value=Number(getHours?getHours(r):r.decimal_hours);return Number.isFinite(value)?value:0;};
+ const hundredths=r=>Math.round(numericHours(r)*100);
+ const zero=()=>({worked:0,sick:0,vacation:0,unpaid:0});
+ const totalLabels=['Worked','Paid sick','Paid vacation','Unpaid leave','Paid hours','All hours incl. unpaid'];
+ function totalValues(t){
+  const paid=t.worked+t.sick+t.vacation;
+  return [t.worked,t.sick,t.vacation,t.unpaid,paid,paid+t.unpaid].map(duration);
+ }
+ function employeeTotals(g){
+  const t=zero();
+  for(const r of g.shifts)t.worked+=hundredths(r);
+  for(const r of g.leave)t[r.leave_type]+=Math.round(Number(r.hours)*100);
+  return t;
+ }
+ function duration(value){
+  if(unit.value==='decimal')return (value/100).toFixed(2);
+  const minutes=Math.round(Math.abs(value)*60/100);
+  return (value<0?'-':'')+Math.floor(minutes/60)+':'+String(minutes%60).padStart(2,'0');
+ }
+ function hoursTable(parent,caption,labels,context=''){
+  const table=add('table','',parent);table.setAttribute('aria-label',caption);
+  const thead=add('thead','',table);
+  if(context){const row=add('tr','',thead);row.className='context';const heading=add('th',context,row);heading.colSpan=labels.length;}
+  const headings=add('tr','',thead);
+  for(const label of labels){const th=add('th',label,headings);th.scope='col';}
+  return add('tbody','',table);
+ }
+ function cells(body,values){
+  const row=add('tr','',body);for(const value of values)add('td',value,row);
+  return row;
+ }
+ function totals(parent,label,t,showLabel=false){
+  const body=hoursTable(parent,label,totalLabels);
+  const table=body.parentNode;table.className='totals';
+  if(showLabel)table.createCaption().textContent=label;
+  cells(body,totalValues(t));
+ }
+ function employee(parent,g,t){
+  parent=add('section','',parent);parent.className='employee-block';
+  if(g.shifts.length+g.leave.length<=7&&detailLevel.value==='review')parent.classList.add('small-block');
+  add('h2',g.name+(grouping?.value==='department'?'':' — '+g.department),parent).className='employee-name';
+  const inline=layout.value==='inline';
+  const entries=g.shifts.map(r=>({date:r.work_date,shift:r}));
+  const leave=[...g.leave].sort((a,b)=>a.leave_date.localeCompare(b.leave_date)||a.leave_type.localeCompare(b.leave_type));
+  for(const r of leave){
+   if(inline)entries.push({date:r.leave_date,absence:r});
+  }
+  if(inline)entries.sort((a,b)=>a.date.localeCompare(b.date));
+  if(entries.length){
+   const full=detailLevel.value==='full';
+   const middle=full?['Clock in','Clock out','Lunch out','Lunch back','Unpaid break (min)']:['Shift','Break (min)'];
+   const columns=['Date',...(inline?['Entry']:[]),...middle,inline?'Hours':'Worked hours'];
+   const body=hoursTable(parent,inline?'Shifts and time off for '+g.name:'Shifts for '+g.name,columns,full||entries.length>7?g.name+' · '+dateLabel(start)+' – '+dateLabel(end):'');
+   const table=body.parentNode;table.className='rows';
+   const head=table.tHead.rows[table.tHead.rows.length-1];
+   const amountIndex=columns.length-1;head.cells[amountIndex].className='amount';
+   for(const {date,shift:r,absence} of entries){
+    if(absence){
+     const tr=cells(body,[dateLabel(date),leaveTypes[absence.leave_type]]);
+     tr.className='leave-entry';const space=add('td','',tr);space.colSpan=middle.length;
+     add('td',duration(Math.round(Number(absence.hours)*100)),tr).className='amount';
+    }else{
+     const value=hundredths(r);
+     const punches=[r.clock_in,r.clock_out,r.lunch_out_time,r.lunch_in_time].map(time=>format(time,clock.value==='24'));
+     const notes=[r.clock_in_location,r.auto_clocked_out?'Automatic clock-out':'',r.clock_out_review_status?'Clock-out review: '+r.clock_out_review_status:'',r.lunch_review_status&&r.lunch_review_status!=='not_required'?'Lunch review: '+r.lunch_review_status:'',r.clock_in_correction_id?'Approved clock-in correction':'',r.notes].filter(Boolean).join(' | ');
+     const times=full?punches:[punches.slice(0,2).join(' – ')];
+     const row=cells(body,[dateLabel(date),...(inline?['Worked shift']:[]),...times,String(Number(r.break_minutes)||0),duration(value)]);
+     row.cells[amountIndex].className='amount';
+     if(full&&notes){
+      row.className='with-note';
+      const noteRow=add('tr','',body);noteRow.className='shift-note';
+      const note=add('td','',noteRow);note.colSpan=columns.length;
+      add('strong','Location / review notes  ',note);note.append(d.createTextNode(notes));
+     }
+    }
+   }
+  }
+  if(!inline&&leave.length){
+   const box=add('section','',parent);box.className='leave-box';add('h3','Approved time off',box);
+   const body=hoursTable(box,'Approved time off for '+g.name,['Date','Leave type','Hours']);
+   for(const r of leave)cells(body,[dateLabel(r.leave_date),leaveTypes[r.leave_type],duration(Math.round(Number(r.hours)*100))]).lastChild.className='amount';
+   body.parentNode.tHead.rows[0].lastChild.className='amount';
+  }
+  totals(parent,'Employee totals for '+g.name,t,true);
+ }
+ function render(){
+  pageStyle.textContent='@page{size:letter '+orientation.value+';margin:.45in .45in .55in;@bottom-right{content:"Page " counter(page) " of " counter(pages);font:8pt Arial;color:#526477}}';
+  report.replaceChildren();const org=title.value.trim()||'GLASSPRO';
+  add('h1',org+' | Weekly Time Report',report);
+  add('p',dateLabel(start)+' – '+dateLabel(end)+' · Eastern time · '+(clock.value==='24'?'24-hour clock':'AM/PM clock')+' · '+(unit.value==='minutes'?'Hours:minutes':'Decimal hours'),report);
+  if(!admin)add('p','Employee: '+user.employee_name,report);
+  if(unit.value==='minutes')add('p','Hours are rounded to the nearest minute after totaling.',report).className='muted';
+  if(filter?.value)add('p','Employee department: '+filter.value,report);
+  add('p','Paid hours include worked hours, sick leave and vacation. Total hours also include unpaid leave.',report).className='muted';
+  const selected=groups.filter(g=>!filter?.value||g.department===filter.value);
+  const byDepartment=grouping?.value==='department';
+  selected.sort((a,b)=>(byDepartment?a.department.localeCompare(b.department):0)||compare(a.name,b.name));
+  const onlyTotals=detailLevel.value==='summary';
+  layout.disabled=onlyTotals;clock.disabled=onlyTotals;
+  const summary=admin||!selected.length?add('section','',report):null;
+  const grand=zero();
+  let deptTotals=zero(),rosterBody;
+  selected.forEach((g,i)=>{
+   if(byDepartment&&selected[i-1]?.department!==g.department)add('h2',g.department,report).className='department';
+   const t=employeeTotals(g);
+   if(onlyTotals){
+    if(!rosterBody||(byDepartment&&selected[i-1]?.department!==g.department)){
+     rosterBody=hoursTable(report,'Employee totals'+(byDepartment?' for '+g.department:''),['Employee',...totalLabels]);
+     const table=rosterBody.parentNode;table.className='roster-totals';table.tHead.rows[0].cells[0].style.width='24%';
+    }
+    const row=cells(rosterBody,[g.name,...totalValues(t)]);
+    for(const cell of [...row.cells].slice(1))cell.className='amount';
+   }else employee(report,g,t);
+   for(const k of Object.keys(grand)){grand[k]+=t[k];deptTotals[k]+=t[k];}
+   if(byDepartment&&selected[i+1]?.department!==g.department){
+    const label=g.department+' totals';add('h3',label,report);totals(report,label,deptTotals);deptTotals=zero();
+   }
+  });
+  if(!selected.length)add('p','No completed shifts or approved time off in this week.',report);
+  if(summary){summary.className='week-summary';add('h2','Weekly totals',summary);totals(summary,'Weekly totals',grand);}
+ }
+ function change(){
+  try{localStorage.setItem(prefKey,JSON.stringify({title:title.value,grouping:grouping?.value,layout:layout.value,detailLevel:detailLevel.value,unit:unit.value,clock:clock.value,orientation:orientation.value}));}catch{}
+  render();
+ }
+ controls.addEventListener('change',change);
+ title.addEventListener('input',()=>{const heading=report.querySelector('h1');if(heading)heading.textContent=(title.value.trim()||'GLASSPRO')+' | Weekly Time Report';});
+ render();p.focus();
 }
 root.GP_SHIFT_HISTORY={format,military,print};
 })(typeof window!=='undefined'?window:globalThis);

@@ -1,0 +1,20 @@
+#gpOpenTimeOffCalendar[hidden]{display:none}
+#gpTimeOffCalendar{width:min(980px,96vw);max-width:96vw;max-height:90vh;overflow:auto;padding:clamp(12px,2vw,24px);border:1px solid var(--gp2-border,#dce5ef);border-radius:16px;color:var(--gp2-text,#162e49);background:var(--gp2-surface,#fff)}
+#gpTimeOffCalendar::backdrop{background:rgba(13,27,46,.5)}
+.gp-cal-heading,.gp-cal-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.gp-cal-heading{justify-content:space-between}.gp-cal-heading h2{margin:0}.gp-cal-toolbar{margin:16px 0}
+.gp-cal-toolbar button,.gp-cal-toolbar input,.gp-cal-grid button{border:1px solid var(--gp2-border,#c8d6e2);border-radius:7px;background:var(--gp2-surface,#fff);color:inherit;font:inherit}
+.gp-cal-toolbar button,.gp-cal-toolbar input{padding:6px 10px}.gp-cal-toolbar button,.gp-cal-grid button{cursor:pointer}
+.gp-cal-content{display:grid;grid-template-columns:minmax(0,1fr) minmax(210px,.45fr);gap:18px}
+.gp-cal-week,.gp-cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.gp-cal-week{font-size:12px;font-weight:700;text-align:center;margin-bottom:6px}
+.gp-cal-grid button{min-height:58px;padding:5px;text-align:left;display:flex;align-items:flex-start;flex-direction:column;gap:2px}
+.gp-cal-grid button[aria-pressed=true]{outline:2px solid var(--gp2-text,#17314f);outline-offset:-2px}
+.gp-cal-grid [aria-current=date]>span{text-decoration:underline;font-weight:bold}
+.gp-cal-grid strong{font-size:11px;border-radius:3px;background:#dff2e8;color:#134c35;padding:1px 4px}
+.gp-cal-grid small{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px}
+.gp-cal-day{border-inline-start:1px solid var(--gp2-border,#c8d6e2);padding-inline-start:16px}
+.gp-cal-day h3,.gp-cal-day h4{margin:0 0 10px}.gp-cal-day h4{margin-top:16px}
+.gp-cal-day ul{padding:0;list-style:none}.gp-cal-day li{margin:8px 0}.gp-cal-day li span{display:block;font-size:13px}
+.gp-cal-day details{margin-top:14px}.gp-cal-day summary{cursor:pointer}
+@media(max-width:700px){.gp-cal-content{grid-template-columns:1fr}.gp-cal-day{border:0;padding:0}.gp-cal-grid small{display:none}.gp-cal-grid button{min-height:44px;padding:4px}.gp-cal-week{font-size:11px}}
