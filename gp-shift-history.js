@@ -90,6 +90,14 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
   .tools label{display:grid;gap:4px;font-weight:600;font-size:12px}.tools input,.tools select,.tools button{font:inherit;padding:6px 8px;border:1px solid #aab9c8;border-radius:4px;background:white}
   .tools button{cursor:pointer;font-weight:bold;color:white;background:#173954}.muted{color:#485668}
   .leave-box{border:1px solid #9eafbd;border-left:3px solid #577188;padding:6px 9px;margin:8px 0 12px}.leave-box table{margin:0}.leave-box h3{margin:0 0 4px}
+  .amount{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .totals{break-inside:avoid}.totals :is(th,td){text-align:right}.totals td{font-variant-numeric:tabular-nums}.totals :nth-child(5){font-weight:bold;border-left:2px solid #435a70}
+  .roster-totals th:not(:first-child){text-align:right}.roster-totals :nth-child(6){font-weight:bold;border-left:2px solid #435a70}
+  .week-summary{margin:14px 0 20px;break-inside:avoid}.week-summary h2{margin:0 0 4px}.week-summary td{font-size:15px;font-weight:bold}
+  .employee-block{margin:14px 0 18px}.employee-name{margin:0 0 6px;border-bottom:1px solid #7e91a1;padding-bottom:3px}
+  .shift-note td{font-size:11px;color:#405265;padding:3px 6px}.with-note{break-after:avoid}.shift-note{break-before:avoid}.rows tbody tr:nth-child(even){background:#f7f9fb}.rows th{vertical-align:bottom}.rows td,.totals td{font-variant-numeric:tabular-nums}
+  .rows .context th,.totals caption{font-size:11px;color:#43566b;font-weight:600;background:white;text-align:left;padding:3px 0;border:none}
+  .small-block{break-inside:avoid}.leave-box{break-inside:avoid}
   .department{font-size:19px;border-bottom:2px solid #667f92;padding-bottom:3px}.leave-entry td:nth-child(2){font-weight:bold}
   @media print{body{margin:0;font-size:10pt}.tools{display:none}h1,h2,h3{break-after:avoid}th,td{padding:4px}}
  `;
@@ -120,6 +128,7 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
  const deptNames=[...new Set(groups.map(g=>g.department))].sort((a,b)=>a.localeCompare(b));
  const filter=admin?select('Employee department',[['','All departments'],...deptNames.map(n=>[n,n])],''):null;
  const layout=select('Approved time off',[['separate','Separate box'],['inline','In date order with shifts']],saved.layout);
+ const detailLevel=select('Report detail',[['review','Weekly review'],['summary','Employee totals only'],['full','Full punches and notes']],saved.detailLevel);
  const unit=select('Hour format',[['decimal','Decimal hours (7.50)'],['minutes','Hours and minutes (7:30)']],saved.unit);
  const clock=select('Clock times',[['12','AM/PM'],['24','24-hour']],saved.clock||(military(user)?'24':'12'));
  const orientation=select('Page orientation',[['landscape','Landscape'],['portrait','Portrait']],saved.orientation);
@@ -128,14 +137,27 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
  const numericHours=r=>{const value=Number(getHours?getHours(r):r.decimal_hours);return Number.isFinite(value)?value:0;};
  const hundredths=r=>Math.round(numericHours(r)*100);
  const zero=()=>({worked:0,sick:0,vacation:0,unpaid:0});
+ const totalLabels=['Worked','Paid sick','Paid vacation','Unpaid leave','Paid hours','All hours incl. unpaid'];
+ function totalValues(t){
+  const paid=t.worked+t.sick+t.vacation;
+  return [t.worked,t.sick,t.vacation,t.unpaid,paid,paid+t.unpaid].map(duration);
+ }
+ function employeeTotals(g){
+  const t=zero();
+  for(const r of g.shifts)t.worked+=hundredths(r);
+  for(const r of g.leave)t[r.leave_type]+=Math.round(Number(r.hours)*100);
+  return t;
+ }
  function duration(value){
   if(unit.value==='decimal')return (value/100).toFixed(2);
   const minutes=Math.round(Math.abs(value)*60/100);
   return (value<0?'-':'')+Math.floor(minutes/60)+':'+String(minutes%60).padStart(2,'0');
  }
- function hoursTable(parent,caption,labels){
+ function hoursTable(parent,caption,labels,context=''){
   const table=add('table','',parent);table.setAttribute('aria-label',caption);
-  const headings=add('tr','',add('thead','',table));
+  const thead=add('thead','',table);
+  if(context){const row=add('tr','',thead);row.className='context';const heading=add('th',context,row);heading.colSpan=labels.length;}
+  const headings=add('tr','',thead);
   for(const label of labels){const th=add('th',label,headings);th.scope='col';}
   return add('tbody','',table);
  }
@@ -143,47 +165,62 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
   const row=add('tr','',body);for(const value of values)add('td',value,row);
   return row;
  }
- function totals(parent,label,t){
-  const body=hoursTable(parent,label,['Worked','Paid sick','Paid vacation','Unpaid leave','Paid hours','Total hours']);
-  const paid=t.worked+t.sick+t.vacation;
-  cells(body,[t.worked,t.sick,t.vacation,t.unpaid,paid,paid+t.unpaid].map(duration));
+ function totals(parent,label,t,showLabel=false){
+  const body=hoursTable(parent,label,totalLabels);
+  const table=body.parentNode;table.className='totals';
+  if(showLabel)table.createCaption().textContent=label;
+  cells(body,totalValues(t));
  }
- function employee(parent,g){
-  add('h2',g.name+(grouping?.value==='department'?'':' — '+g.department),parent);
-  const t=zero(),inline=layout.value==='inline';
+ function employee(parent,g,t){
+  parent=add('section','',parent);parent.className='employee-block';
+  if(g.shifts.length+g.leave.length<=7&&detailLevel.value==='review')parent.classList.add('small-block');
+  add('h2',g.name+(grouping?.value==='department'?'':' — '+g.department),parent).className='employee-name';
+  const inline=layout.value==='inline';
   const entries=g.shifts.map(r=>({date:r.work_date,shift:r}));
   const leave=[...g.leave].sort((a,b)=>a.leave_date.localeCompare(b.leave_date)||a.leave_type.localeCompare(b.leave_type));
   for(const r of leave){
-   t[r.leave_type]+=Math.round(Number(r.hours)*100);
    if(inline)entries.push({date:r.leave_date,absence:r});
   }
   if(inline)entries.sort((a,b)=>a.date.localeCompare(b.date));
   if(entries.length){
-   const columns=['Date',...(inline?['Entry']:[]),'Clock in','Clock out','Lunch out','Lunch back','Unpaid break (min)',inline?'Hours':'Worked hours','Location / review notes'];
-   const body=hoursTable(parent,inline?'Shifts and time off for '+g.name:'Shifts for '+g.name,columns);
-   const head=body.parentNode.tHead.rows[0];
-   head.cells[columns.length-1].style.width=inline?'23%':'29%';
+   const full=detailLevel.value==='full';
+   const middle=full?['Clock in','Clock out','Lunch out','Lunch back','Unpaid break (min)']:['Shift','Break (min)'];
+   const columns=['Date',...(inline?['Entry']:[]),...middle,inline?'Hours':'Worked hours'];
+   const body=hoursTable(parent,inline?'Shifts and time off for '+g.name:'Shifts for '+g.name,columns,full||entries.length>7?g.name+' · '+dateLabel(start)+' – '+dateLabel(end):'');
+   const table=body.parentNode;table.className='rows';
+   const head=table.tHead.rows[table.tHead.rows.length-1];
+   const amountIndex=columns.length-1;head.cells[amountIndex].className='amount';
    for(const {date,shift:r,absence} of entries){
     if(absence){
-     cells(body,[dateLabel(date),leaveTypes[absence.leave_type],'—','—','—','—','—',duration(Math.round(Number(absence.hours)*100)),'—']).className='leave-entry';
+     const tr=cells(body,[dateLabel(date),leaveTypes[absence.leave_type]]);
+     tr.className='leave-entry';const space=add('td','',tr);space.colSpan=middle.length;
+     add('td',duration(Math.round(Number(absence.hours)*100)),tr).className='amount';
     }else{
-     const value=hundredths(r);t.worked+=value;
+     const value=hundredths(r);
      const punches=[r.clock_in,r.clock_out,r.lunch_out_time,r.lunch_in_time].map(time=>format(time,clock.value==='24'));
      const notes=[r.clock_in_location,r.auto_clocked_out?'Automatic clock-out':'',r.clock_out_review_status?'Clock-out review: '+r.clock_out_review_status:'',r.lunch_review_status&&r.lunch_review_status!=='not_required'?'Lunch review: '+r.lunch_review_status:'',r.clock_in_correction_id?'Approved clock-in correction':'',r.notes].filter(Boolean).join(' | ');
-     cells(body,[dateLabel(date),...(inline?['Worked shift']:[]),...punches,String(Number(r.break_minutes)||0),duration(value),notes||'—']);
+     const times=full?punches:[punches.slice(0,2).join(' – ')];
+     const row=cells(body,[dateLabel(date),...(inline?['Worked shift']:[]),...times,String(Number(r.break_minutes)||0),duration(value)]);
+     row.cells[amountIndex].className='amount';
+     if(full&&notes){
+      row.className='with-note';
+      const noteRow=add('tr','',body);noteRow.className='shift-note';
+      const note=add('td','',noteRow);note.colSpan=columns.length;
+      add('strong','Location / review notes  ',note);note.append(d.createTextNode(notes));
+     }
     }
    }
   }
   if(!inline&&leave.length){
    const box=add('section','',parent);box.className='leave-box';add('h3','Approved time off',box);
    const body=hoursTable(box,'Approved time off for '+g.name,['Date','Leave type','Hours']);
-   for(const r of leave)cells(body,[dateLabel(r.leave_date),leaveTypes[r.leave_type],duration(Math.round(Number(r.hours)*100))]);
+   for(const r of leave)cells(body,[dateLabel(r.leave_date),leaveTypes[r.leave_type],duration(Math.round(Number(r.hours)*100))]).lastChild.className='amount';
+   body.parentNode.tHead.rows[0].lastChild.className='amount';
   }
-  totals(parent,'Employee totals for '+g.name,t);
-  return t;
+  totals(parent,'Employee totals for '+g.name,t,true);
  }
  function render(){
-  pageStyle.textContent='@page{size:letter '+orientation.value+';margin:.45in}';
+  pageStyle.textContent='@page{size:letter '+orientation.value+';margin:.45in .45in .55in;@bottom-right{content:"Page " counter(page) " of " counter(pages);font:8pt Arial;color:#526477}}';
   report.replaceChildren();const org=title.value.trim()||'GLASSPRO';
   add('h1',org+' | Weekly Time Report',report);
   add('p',dateLabel(start)+' – '+dateLabel(end)+' · Eastern time · '+(clock.value==='24'?'24-hour clock':'AM/PM clock')+' · '+(unit.value==='minutes'?'Hours:minutes':'Decimal hours'),report);
@@ -194,21 +231,32 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
   const selected=groups.filter(g=>!filter?.value||g.department===filter.value);
   const byDepartment=grouping?.value==='department';
   selected.sort((a,b)=>(byDepartment?a.department.localeCompare(b.department):0)||compare(a.name,b.name));
+  const onlyTotals=detailLevel.value==='summary';
+  layout.disabled=onlyTotals;clock.disabled=onlyTotals;
+  const summary=admin||!selected.length?add('section','',report):null;
   const grand=zero();
-  let deptTotals=zero();
+  let deptTotals=zero(),rosterBody;
   selected.forEach((g,i)=>{
    if(byDepartment&&selected[i-1]?.department!==g.department)add('h2',g.department,report).className='department';
-   const t=employee(report,g);
+   const t=employeeTotals(g);
+   if(onlyTotals){
+    if(!rosterBody||(byDepartment&&selected[i-1]?.department!==g.department)){
+     rosterBody=hoursTable(report,'Employee totals'+(byDepartment?' for '+g.department:''),['Employee',...totalLabels]);
+     const table=rosterBody.parentNode;table.className='roster-totals';table.tHead.rows[0].cells[0].style.width='24%';
+    }
+    const row=cells(rosterBody,[g.name,...totalValues(t)]);
+    for(const cell of [...row.cells].slice(1))cell.className='amount';
+   }else employee(report,g,t);
    for(const k of Object.keys(grand)){grand[k]+=t[k];deptTotals[k]+=t[k];}
    if(byDepartment&&selected[i+1]?.department!==g.department){
     const label=g.department+' totals';add('h3',label,report);totals(report,label,deptTotals);deptTotals=zero();
    }
   });
   if(!selected.length)add('p','No completed shifts or approved time off in this week.',report);
-  if(admin||!selected.length){add('h2','Weekly totals',report);totals(report,'Weekly totals',grand);}
+  if(summary){summary.className='week-summary';add('h2','Weekly totals',summary);totals(summary,'Weekly totals',grand);}
  }
  function change(){
-  try{localStorage.setItem(prefKey,JSON.stringify({title:title.value,grouping:grouping?.value,layout:layout.value,unit:unit.value,clock:clock.value,orientation:orientation.value}));}catch{}
+  try{localStorage.setItem(prefKey,JSON.stringify({title:title.value,grouping:grouping?.value,layout:layout.value,detailLevel:detailLevel.value,unit:unit.value,clock:clock.value,orientation:orientation.value}));}catch{}
   render();
  }
  controls.addEventListener('change',change);

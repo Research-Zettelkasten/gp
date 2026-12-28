@@ -138,6 +138,14 @@ async function checkWeeklyPrint(page) {
   assert.deepEqual(await totals(admin,'Weekly totals'),await totals(admin,'Shop totals'));
   assert.equal(await admin.getByText('Scheduled Employee').count(),0);
   await admin.getByRole('heading',{name:'Glass Associates | Weekly Time Report'}).waitFor();
+  await admin.getByLabel('Report detail').selectOption('full');
+  await stream.getByRole('columnheader',{name:'Lunch out',exact:true}).waitFor();
+  assert.equal(await stream.locator('thead tr.context').count(),1);
+  await admin.getByLabel('Report detail').selectOption('summary');
+  assert.deepEqual(await totals(admin,'Employee totals for Shop'),['Sam Green','32:00','2:00','4:00','2:00','38:00','40:00']);
+  assert.equal(await admin.getByLabel('Approved time off',{exact:true}).isDisabled(),true);
+  await admin.getByLabel('Report detail').selectOption('review');
+  assert.equal(await admin.locator('main h2').first().textContent(),'Weekly totals');
   await admin.emulateMedia({media:'print'});
   assert.equal(await admin.getByRole('button',{name:'Print / Save as PDF'}).isVisible(),false);
   assert.ok((await admin.pdf()).length>1000);
