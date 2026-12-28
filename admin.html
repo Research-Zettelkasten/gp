@@ -674,7 +674,7 @@
 <script src="gp-accounting-bridge.js?v=20261112e"></script>
 <script>try {document.documentElement.dataset.gpTheme=localStorage.getItem('gp2_theme_default')==='dark'?'dark':'light';} catch(e) {}</script>
 <link rel="stylesheet" href="gp-ux.css?v=20261123b">
-<script src="gp-shift-history.js?v=20261224-leave"></script>
+<script src="gp-shift-history.js?v=20261228-layout"></script>
 <script src="gp-ux.js?v=20261224leave" defer></script>
 <script src="gp-time-core.js?v=20261123c"></script>
 <script src="gp-admin-live-correction.js?v=20261209a"></script>
@@ -698,6 +698,8 @@
 <script src="gp-geolocation.js?v=1" defer></script>
 <script src="gp-location-requests.js?v=1" defer></script>
 <link rel="stylesheet" href="gp-location-requests.css?v=1">
+<link rel="stylesheet" href="gp-time-off-calendar.css?v=20261228">
+<script src="gp-time-off-calendar.js?v=20261228"></script>
 <script src="gp-leave.js?v=20261224leave"></script>
 <style>
 .gp-leave-controls,.gp-leave-balances,.gp-leave-form{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:12px 0}.gp-leave-field{display:flex;flex-direction:column;gap:5px;flex:1 1 150px;min-width:0}.gp-leave-field input:not([type=checkbox]),.gp-leave-field select{width:100%;box-sizing:border-box}.gp-leave-field input[type=checkbox]{align-self:start;width:auto}.gp-leave-balance{flex:1 1 190px;border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-balance strong{font-size:21px}.gp-leave-form{border:1px solid var(--border);padding:12px;border-radius:10px}.gp-leave-form h4{flex:0 0 100%;margin:0}.gp-leave-table{overflow-x:auto;margin:8px 0 18px}.gp-leave-table td{white-space:normal;min-width:80px}.gp-leave-table button{margin:2px}.gp-leave-panel p{font-size:12px;color:var(--muted)}
@@ -741,8 +743,24 @@
   <div class="container">
     <section class="gp-page-intro" aria-label="Management & team operations">
       <div><span class="gp-page-kicker">COMMAND CENTER</span><h2>Management & team operations</h2><p>Manage your people, performance, time records and daily priorities from one place.</p></div>
-      <div class="gp-page-mark"><span class="gp-online-dot"></span>Management workspace</div>
+      <button id="gpOpenTimeOffCalendar" type="button" class="btn-outline" aria-haspopup="dialog" hidden>Time Off Calendar</button>
     </section>
+
+    <dialog id="gpTimeOffCalendar" aria-labelledby="gpCalendarTitle">
+      <div class="gp-cal-heading"><h2 id="gpCalendarTitle">Time Off Calendar</h2><form method="dialog"><button class="btn-outline">Close</button></form></div>
+      <div class="gp-cal-toolbar">
+        <button type="button" data-cal="previous" aria-label="Previous month">‹</button>
+        <input type="month" data-cal="month" aria-label="Calendar month" min="2000-01" max="2100-12">
+        <button type="button" data-cal="next" aria-label="Next month">›</button>
+        <button type="button" data-cal="today">Today</button><button type="button" data-cal="refresh">Refresh</button>
+      </div>
+      <p data-cal="status" role="status"></p>
+      <div class="gp-cal-content">
+        <div><div class="gp-cal-week" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+          <div class="gp-cal-grid" data-cal="days" role="group" aria-label="Choose a date"></div></div>
+        <section class="gp-cal-day" data-cal="detail" aria-live="polite"></section>
+      </div>
+    </dialog>
 
     <div class="sub-bar">
       <button type="button" id="adminSubBtnOverview" class="sub-btn active" onclick="showAdminSubTab('adminOverviewPane', this)">Command Center</button>
@@ -3202,6 +3220,7 @@
       document.getElementById("activeUserName").textContent = `${activeUser.employee_name} (${activeUser.department})`;
       document.getElementById("activeUserTypeBadge").textContent = activeUser.employment_type || "Full-Time";
       GP.applyNavPermissions(activeUser);
+      GP_TIME_OFF_CALENDAR.mount(supabaseClient,()=>activeUser);
       const preferences=Promise.resolve(supabaseClient.from('portal_preferences')
         .select('ui_preferences,dashboard_prefs,updated_at').eq('auth_user_id',activeUser.auth_user_id).maybeSingle());
       void window.GP_UX?.onSignedIn?.(activeUser,supabaseClient,preferences);
