@@ -91,8 +91,8 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
   .tools button{cursor:pointer;font-weight:bold;color:white;background:#173954}.muted{color:#485668}
   .leave-box{border:1px solid #9eafbd;border-left:3px solid #577188;padding:6px 9px;margin:8px 0 12px}.leave-box table{margin:0}.leave-box h3{margin:0 0 4px}
   .amount{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-  .totals{break-inside:avoid}.totals :is(th,td){text-align:right}.totals td{font-variant-numeric:tabular-nums}.totals :nth-child(5){font-weight:bold;border-left:2px solid #435a70}
-  .roster-totals th:not(:first-child){text-align:right}.roster-totals :nth-child(6){font-weight:bold;border-left:2px solid #435a70}
+  .totals{break-inside:avoid}.totals :is(th,td){text-align:right}.totals td{font-variant-numeric:tabular-nums}.totals tr > :nth-child(5){font-weight:bold;border-left:2px solid #435a70}
+  .roster-totals th:not(:first-child){text-align:right}.roster-totals tr > :nth-child(6){font-weight:bold;border-left:2px solid #435a70}
   .week-summary{margin:14px 0 20px;break-inside:avoid}.week-summary h2{margin:0 0 4px}.week-summary td{font-size:15px;font-weight:bold}
   .employee-block{margin:14px 0 18px}.employee-name{margin:0 0 6px;border-bottom:1px solid #7e91a1;padding-bottom:3px}
   .shift-note td{font-size:11px;color:#405265;padding:3px 6px}.with-note{break-after:avoid}.shift-note{break-before:avoid}.rows tbody tr:nth-child(even){background:#f7f9fb}.rows th{vertical-align:bottom}.rows td,.totals td{font-variant-numeric:tabular-nums}
