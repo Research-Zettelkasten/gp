@@ -674,7 +674,7 @@
 <script src="gp-accounting-bridge.js?v=20261112e"></script>
 <script>try {document.documentElement.dataset.gpTheme=localStorage.getItem('gp2_theme_default')==='dark'?'dark':'light';} catch(e) {}</script>
 <link rel="stylesheet" href="gp-ux.css?v=20261123b">
-<script src="gp-shift-history.js?v=20261228-layout"></script>
+<script src="gp-shift-history.js?v=20261228-notes"></script>
 <script src="gp-ux.js?v=20261224leave" defer></script>
 <script src="gp-time-core.js?v=20261123c"></script>
 <script src="gp-admin-live-correction.js?v=20261209a"></script>
@@ -1273,8 +1273,8 @@
         </div>
 
         <div style="margin-bottom:12px;">
-          <label style="color:var(--red);">Mandatory Supervisor Audit Reason (Required to Save) *</label>
-          <input type="text" id="editAuditReason" placeholder="e.g. Forgot to clock out for lunch, late mobile route return..." />
+          <label for="editAuditReason" style="color:var(--red);">Audit reason *</label>
+          <input type="text" id="editAuditReason" placeholder="Choose a reason above or enter your own." />
         </div>
 
         <button type="button" id="saveEditedTimeButton" class="btn btn-navy" onclick="saveEditedTimeRecord()">Save Time Adjustment & Record to Supervisor Audit Log</button>
@@ -2697,6 +2697,31 @@
     // ========================================================================
     // MANUAL ADMIN TIME PUNCH EDITOR & MISSING SHIFT CREATOR (WITH AUDIT DIFFS)
     // ========================================================================
+    function addTimeEditReasonPicker(fieldId, reasons) {
+      const field = document.getElementById(fieldId);
+      const label = field?.labels?.[0];
+      if (!label) return;
+      const picker = document.createElement("select");
+      picker.id = fieldId + "Preset";
+      const pickerLabel = document.createElement("label");
+      pickerLabel.htmlFor = picker.id;
+      pickerLabel.textContent = "Common edit reasons";
+      picker.add(new Option("Choose a reason…", ""));
+      for (const reason of reasons) picker.add(new Option(reason, reason));
+      picker.add(new Option("Other (write your own)", "other"));
+      label.before(pickerLabel, picker);
+      picker.addEventListener("change", () => {
+        if (picker.value === "other") {
+          if (reasons.includes(field.value)) field.value = "";
+          field.focus();
+        } else {
+          field.value = picker.value;
+        }
+      });
+      field.addEventListener("input", () => {
+        picker.value = reasons.includes(field.value) ? field.value : field.value.trim() ? "other" : "";
+      });
+    }
     window.openEditTime = function(id) {
       const r = timeLogs.find(x => String(x.id) === String(id));
       if (!r) return;
@@ -2710,7 +2735,9 @@
       document.getElementById("editLunchOut").value = r.lunch_out_time || "";
       document.getElementById("editLunchBack").value = r.lunch_in_time || "";
       document.getElementById("editOrigHoursDisplay").textContent = format00(getShiftHours(r)) + " hrs";
-      document.getElementById("editAuditReason").value = "";
+      const auditReason = document.getElementById("editAuditReason");
+      auditReason.value = "";
+      auditReason.dispatchEvent(new Event("input"));
       previewEditedHours();
       const card = document.getElementById("editTimeCard");
       card.classList.remove("hidden");
@@ -3234,6 +3261,11 @@
       window.GP_ADMIN_CLOCK.mount({client:supabaseClient,getUser:()=>activeUser,onSaved:message=>{showToast(message);loadAdminData();}});
       window.GP_ADMIN_LIVE.mount({client:supabaseClient,getUser:()=>activeUser,onSaved:message=>{showToast(message);loadAdminData();}});
       window.GP_ADMIN_LUNCH.mount({client:supabaseClient,getUser:()=>activeUser,onSaved:message=>{showToast(message);loadAdminData();}});
+      const clockInReasons = ["Missed clock-in", "Incorrect clock-in time"];
+      const lunchReasons = ["Missed lunch punch", "Incorrect lunch time", "Lunch recorded in error"];
+      addTimeEditReasonPicker("editAuditReason", [...clockInReasons, "Missed clock-out", "Incorrect clock-out time", ...lunchReasons, "Incorrect work date"]);
+      addTimeEditReasonPicker("gpLiveCorrectionReason", clockInReasons);
+      addTimeEditReasonPicker("gpLiveLunchReason", lunchReasons);
       window.GP_ANNOUNCEMENTS.mount(supabaseClient, true)?.();
       GP_LOCATION_REQUESTS.mountAdmin({client:supabaseClient, getUser:()=>activeUser});
       window.GP_LEAVE?.mount({client:supabaseClient,getUser:()=>activeUser,admin:true});
