@@ -71,7 +71,7 @@ function mount({client,getUser,admin=false}){
   const body=el('tbody');for(const r of rows){const tr=el('tr');const name=people.find(p=>String(p.id)===String(r.employee_id))?.employee_name||'Former employee';
    if(admin)tr.append(el('td',name));[r.leave_date,pretty(r.leave_type),num(r.hours),pretty(r.status),[r.employee_note,r.decision_note].filter(Boolean).join(' / ')].forEach(v=>tr.append(el('td',v)));
    const actions=el('td');if(r.status==='pending'){if(admin){btn(actions,'Approve',()=>decide(r,'approved'));btn(actions,'Deny',()=>decide(r,'denied'));}else btn(actions,'Cancel',()=>decide(r,'cancelled'));}
-   if(admin&&r.status==='approved')btn(actions,'Reverse',()=>decide(r,'cancelled'));tr.append(actions);body.append(tr);
+   if(admin&&r.status==='approved'&&r.leave_type!=='holiday')btn(actions,'Reverse',()=>decide(r,'cancelled'));tr.append(actions);body.append(tr);
   }table.append(body);wrap.append(table);history.append(wrap);
  }
  async function refresh(){
@@ -79,8 +79,8 @@ function mount({client,getUser,admin=false}){
   try{const y=validateYear();status.textContent='Loading leave records…';
    if(admin){const list=await read(client.from('app_users').select('id,auth_user_id,employee_name,active,archived_at').order('employee_name'));if(token!==generation||current()!==uid)return;people=list.filter(p=>p.active===true&&!p.archived_at);const previous=employee.value;employee.replaceChildren();const sorted=[...people].sort((a,b)=>String(a.employee_name).localeCompare(String(b.employee_name)));option(employee,'','Select employee…');sorted.forEach(p=>option(employee,String(p.id),p.employee_name+(!p.auth_user_id?' (login not linked)':'')));if(people.some(p=>String(p.id)===previous))employee.value=previous;else if(sorted.length)employee.value=String(sorted[0].id);}
    const a=client.rpc('gp_leave_entitlements',{p_year:y});
-   const r=client.from('gp_leave_requests').select('*').gte('leave_date',y+'-01-01').lte('leave_date',y+'-12-31').order('leave_date',{ascending:false});
-   const [aa,rr]=await Promise.all([read(a),read(r)]);if(token!==generation||current()!==uid)return;allow=aa;requests=admin?rr.filter(r=>people.some(p=>String(p.id)===String(r.employee_id))):rr;render();if(admin)fillOverride();status.textContent='';
+   const r=client.from('gp_time_off_entries').select('*').gte('leave_date',y+'-01-01').lte('leave_date',y+'-12-31').order('leave_date',{ascending:false});
+   const [aa,rr]=await Promise.all([read(a),GP.fetchAllRows(r.order('id'))]);if(token!==generation||current()!==uid)return;allow=aa;requests=admin?rr.filter(r=>people.some(p=>String(p.id)===String(r.employee_id))):rr;render();if(admin)fillOverride();status.textContent='';
   }catch(e){if(token===generation){balance.replaceChildren();history.replaceChildren();status.textContent='Unable to load leave: '+e.message;}}
  }
  async function run(f){if(busy)return;busy=true;const uid=current();try{if(!uid)throw Error('Sign in again.');await f();if(current()===uid){await refresh();status.textContent='Saved. Leave records updated.';if(admin)window.dispatchEvent(new Event('gp-leave-changed'));}}catch(e){status.textContent='Not confirmed: '+e.message;}finally{busy=false;if(admin)previewBonus();}}
@@ -128,6 +128,7 @@ function mount({client,getUser,admin=false}){
  year.addEventListener('change',refresh);btn(controls,'Refresh',refresh);
  const disclosure=document.getElementById(admin?'gpAdminLeaveDisclosure':'gpEmployeeLeaveDisclosure');
  disclosure?.addEventListener('toggle',e=>{if(e.currentTarget.open)refresh();});
+ window.addEventListener('gp-leave-changed',e=>{if(e.detail?.holiday)refresh();});
  if(admin||!disclosure||disclosure.open)refresh();
 }
 function mountWeekly({client,getUser,getWeek,onSaved}){
@@ -176,9 +177,9 @@ function mountWeekly({client,getUser,getWeek,onSaved}){
  }
  async function refresh(){
   const token=++weekToken,week=getWeek();if(!week)return;
-  try{const [profiles,rows]=await Promise.all([read(client.from('app_users').select('id,employee_name,active,archived_at,leave_day_hours').order('employee_name')),read(client.from('gp_leave_requests').select('id,employee_id,leave_date,leave_type,hours,status').eq('status','approved').gte('leave_date',week).lte('leave_date',datePlus(week,6)).order('leave_date'))]);if(token!==weekToken)return;people=profiles;
+  try{const [profiles,rows]=await Promise.all([read(client.from('app_users').select('id,employee_name,active,archived_at,leave_day_hours').order('employee_name')),GP.fetchAllRows(client.from('gp_time_off_entries').select('id,employee_id,leave_date,leave_type,hours,status').eq('status','approved').gte('leave_date',week).lte('leave_date',datePlus(week,6)).order('leave_date').order('id'))]);if(token!==weekToken)return;people=profiles;
    const previous=employee.value;employee.replaceChildren();option('','Choose employee…');people.filter(p=>p.active===true&&!p.archived_at).forEach(p=>option(String(p.id),p.employee_name));if(active(previous))employee.value=previous;
-   list.replaceChildren();const v=rows.filter(x=>x.leave_type==='vacation').reduce((n,x)=>n+Number(x.hours),0),s=rows.filter(x=>x.leave_type==='sick').reduce((n,x)=>n+Number(x.hours),0);list.append(el('p','Vacation: '+num(v)+' h · Sick: '+num(s)+' h · Total paid leave: '+num(v+s)+' h · Unpaid: '+num(rows.filter(x=>x.leave_type==='unpaid').reduce((n,x)=>n+Number(x.hours),0))+' h'));
+   list.replaceChildren();const v=rows.filter(x=>x.leave_type==='vacation').reduce((n,x)=>n+Number(x.hours),0),s=rows.filter(x=>x.leave_type==='sick').reduce((n,x)=>n+Number(x.hours),0),holiday=rows.filter(x=>x.leave_type==='holiday').reduce((n,x)=>n+Number(x.hours),0);list.append(el('p','Vacation: '+num(v)+' h · Sick: '+num(s)+' h · Holiday: '+num(holiday)+' h · Total paid leave: '+num(v+s+holiday)+' h · Unpaid: '+num(rows.filter(x=>x.leave_type==='unpaid').reduce((n,x)=>n+Number(x.hours),0))+' h'));
    if(rows.length){const table=el('table'),head=el('thead'),hr=el('tr');['Employee','Date','Leave type','Hours'].forEach(x=>hr.append(el('th',x)));head.append(hr);table.append(head);const body=el('tbody');rows.forEach(r=>{const tr=el('tr');[people.find(p=>String(p.id)===String(r.employee_id))?.employee_name||'Historical employee',r.leave_date,pretty(r.leave_type),num(r.hours)].forEach(x=>tr.append(el('td',x)));body.append(tr);});table.append(body);list.append(table);}
    else list.append(el('p','No approved leave for this week.'));
    if(!form.hidden)await balances();

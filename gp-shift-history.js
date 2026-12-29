@@ -13,7 +13,7 @@ function format(value,military=false){
 }
 function military(user){try{return localStorage.getItem('gp_shift_history_time_format_'+String(user?.auth_user_id||user?.id||''))==='24';}catch(e){return false;}}
 function dateLabel(s){return /^\d{4}-\d{2}-\d{2}$/.test(s||'')?new Date(s+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'}):String(s||'');}
-const leaveTypes = {sick:'Paid sick leave',vacation:'Paid vacation',unpaid:'Unpaid leave'};
+const leaveTypes = {sick:'Paid sick leave',vacation:'Paid vacation',unpaid:'Unpaid leave',holiday:'Holiday'};
 
 // Only translate known time-clock messages. Keep free text, including names and reasons.
 function noteLines(shift) {
@@ -53,7 +53,7 @@ function reviewFlags(shift) {
 
 async function weeklyRecords(client, start, end, user, admin) {
  let shifts=client.from('time_logs').select('*').gte('work_date',start).lte('work_date',end).order('id');
- let leave=client.from('gp_leave_requests').select('id,employee_id,leave_date,leave_type,hours')
+ let leave=client.from('gp_time_off_entries').select('id,employee_id,leave_date,leave_type,hours')
    .eq('status','approved').gte('leave_date',start).lte('leave_date',end).order('id');
  if(!admin){
   if(user.id==null||!user.auth_user_id)throw Error('Employee profile unavailable');
@@ -127,8 +127,8 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
   .tools button{cursor:pointer;font-weight:bold;color:white;background:#173954}.muted{color:#485668}
   .leave-box{border:1px solid #9eafbd;border-left:3px solid #577188;padding:6px 9px;margin:8px 0 12px}.leave-box table{margin:0}.leave-box h3{margin:0 0 4px}
   .amount{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-  .totals{break-inside:avoid}.totals :is(th,td){text-align:right}.totals td{font-variant-numeric:tabular-nums}.totals tr > :nth-child(5){font-weight:bold;border-left:2px solid #435a70}
-  .roster-totals th:not(:first-child){text-align:right}.roster-totals tr > :nth-child(6){font-weight:bold;border-left:2px solid #435a70}
+  .totals{break-inside:avoid}.totals :is(th,td){text-align:right}.totals td{font-variant-numeric:tabular-nums}.totals tr > :nth-last-child(2){font-weight:bold;border-left:2px solid #435a70}
+  .roster-totals th:not(:first-child){text-align:right}.roster-totals tr > :nth-last-child(2){font-weight:bold;border-left:2px solid #435a70}
   .week-summary{margin:14px 0 20px;break-inside:avoid}.week-summary h2{margin:0 0 4px}.week-summary td{font-size:15px;font-weight:bold}
   .employee-block{margin:14px 0 18px}.employee-name{margin:0 0 6px;border-bottom:1px solid #7e91a1;padding-bottom:3px}
   .shift-note td{font-size:12px;line-height:1.35;color:#253548;padding:4px 8px 5px;border-top:0;border-left:2px solid #a7b7c6}
@@ -174,11 +174,12 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
  const report=add('main','');
  const numericHours=r=>{const value=Number(getHours?getHours(r):r.decimal_hours);return Number.isFinite(value)?value:0;};
  const hundredths=r=>Math.round(numericHours(r)*100);
- const zero=()=>({worked:0,sick:0,vacation:0,unpaid:0});
- const totalLabels=['Worked','Paid sick','Paid vacation','Unpaid leave','Paid hours','All hours incl. unpaid'];
+ const zero=()=>({worked:0,sick:0,vacation:0,holiday:0,unpaid:0});
+ const showHoliday=groups.some(g=>g.leave.some(row=>row.leave_type==='holiday'));
+ const totalLabels=['Worked','Paid sick','Paid vacation',...(showHoliday?['Holiday']:[]),'Unpaid leave','Paid hours','All hours incl. unpaid'];
  function totalValues(t){
-  const paid=t.worked+t.sick+t.vacation;
-  return [t.worked,t.sick,t.vacation,t.unpaid,paid,paid+t.unpaid].map(duration);
+  const paid=t.worked+t.sick+t.vacation+t.holiday;
+  return [t.worked,t.sick,t.vacation,...(showHoliday?[t.holiday]:[]),t.unpaid,paid,paid+t.unpaid].map(duration);
  }
  function employeeTotals(g){
   const t=zero();
@@ -276,7 +277,7 @@ async function print({client,start,end,user,admin=false,getHours,compareNames}){
   if(!admin)add('p','Employee: '+user.employee_name,report);
   if(unit.value==='minutes')add('p','Hours are rounded to the nearest minute after totaling.',report).className='muted';
   if(filter?.value)add('p','Employee department: '+filter.value,report);
-  add('p','Paid hours include worked hours, sick leave and vacation. Total hours also include unpaid leave.',report).className='muted';
+  add('p','Paid hours include worked hours, sick leave, vacation and holiday pay. Total hours also include unpaid leave.',report).className='muted';
   const selected=groups.filter(g=>!filter?.value||g.department===filter.value);
   const byDepartment=grouping?.value==='department';
   selected.sort((a,b)=>(byDepartment?a.department.localeCompare(b.department):0)||compare(a.name,b.name));
