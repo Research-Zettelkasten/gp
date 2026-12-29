@@ -9,6 +9,7 @@ async function checkTimeOff() {
     await page.route('http://time-off.test/',route=>route.fulfill({contentType:'text/html',body:'<title>Time-off fixture</title>'}));
     await page.goto('http://time-off.test/');
     await page.setContent('<section id="gpEmployeeLeave"></section><section id="gpWeeklyLeave"></section>');
+    await page.addScriptTag({path:path.join(__dirname,'../portal-utils.js')});
     await page.addScriptTag({path:path.join(__dirname,'../gp-leave.js')});
     await page.evaluate(() => {
       const employee = {id:1,auth_user_id:'fixture',employee_name:'Fixture Employee',active:true};
@@ -23,6 +24,7 @@ async function checkTimeOff() {
           gte(k,v){ rows=rows.filter(r=>r[k]>=v); return q; },
           lte(k,v){ rows=rows.filter(r=>r[k]<=v); return q; },
           in(k,vs){ rows=rows.filter(r=>vs.includes(r[k])); return q; },
+          range(a,b){return Promise.resolve({data:rows.slice(a,b+1)});},
           insert(batch){ window.entries.push(...batch); return Promise.resolve({error:null}); },
           then(resolve,reject){ return Promise.resolve({data:rows}).then(resolve,reject); }
         };
@@ -83,7 +85,7 @@ async function checkWeeklyPrint(page) {
   }
   await page.evaluate(() => {
     const people = [
-      {id:1,employee_name:'Sam Green',auth_user_id:'sam',department:'Shop',active:true},
+      {id:1,employee_name:'Sam Green',auth_user_id:'sam',department:'Shop',active:true,hire_date:'2026-09-25'},
       {id:2,employee_name:'Scheduled Employee',auth_user_id:'scheduled',department:'Office',active:true}
     ];
     const absence = (employee_id,leave_date,leave_type,hours,status='approved') =>
@@ -92,7 +94,9 @@ async function checkWeeklyPrint(page) {
       app_users:people,
       time_logs:Array.from({length:4},(_,i)=>({id:i+1,employee_name:'Sam Green',auth_user_id:'sam',
         work_date:'2026-12-'+(21+i),decimal_hours:8,clock_in:'08:00',clock_out:'16:00'})),
-      gp_leave_requests:[
+      gp_paid_holidays:[{holiday_date:'2026-12-26'}],
+      gp_time_off_entries:[
+        absence(1,'2026-12-26','holiday',8),
         absence(1,'2026-12-25','vacation',4),absence(1,'2026-12-25','sick',2),
         absence(1,'2026-12-27','unpaid',2),absence(2,'2026-12-26','unpaid',8),
         absence(1,'2026-12-25','unpaid',8,'pending'),absence(1,'2026-12-22','sick',8,'denied'),
@@ -106,7 +110,7 @@ async function checkWeeklyPrint(page) {
         eq(k,v){rows=rows.filter(r=>r[k]===v);return q;},
         gte(k,v){rows=rows.filter(r=>r[k]>=v);return q;},
         lte(k,v){rows=rows.filter(r=>r[k]<=v);return q;},
-        range(a,b){return Promise.resolve(window.failLeave&&name==='gp_leave_requests'
+        range(a,b){return Promise.resolve(window.failLeave&&name==='gp_time_off_entries'
           ? {data:null,error:new Error('offline')} : {data:rows.slice(a,b+1),error:null});}
       };
       return q;
@@ -115,6 +119,18 @@ async function checkWeeklyPrint(page) {
     Object.assign(tables.time_logs[1],{notes:'[ADMIN EDIT by Pat: Corrected lunch.] [ADMIN ADDED by Lee: Missing punch.] Employee clock-out',lunch_review_status:'approved',clock_in_location:'Main shop'});
     Object.assign(tables.time_logs[2],{notes:'[ADMIN CLOCK OUT by Pat] Left for a site visit.',clock_out_review_status:'pending'});
     Object.assign(tables.time_logs[3],{notes:'Gate code changed | call dispatch.\nUse <side door>.'});
+    client.rpc=async (name,args)=>{
+      if(name!=='gp_set_paid_holiday')throw Error('Unexpected RPC');
+      window.lastHoliday=args;
+      if(args.p_enabled){
+        tables.gp_paid_holidays.push({holiday_date:args.p_date});
+        tables.gp_time_off_entries.push(absence(1,args.p_date,'holiday',8));
+      }else{
+        tables.gp_paid_holidays=tables.gp_paid_holidays.filter(r=>r.holiday_date!==args.p_date);
+        tables.gp_time_off_entries=tables.gp_time_off_entries.filter(r=>r.leave_type!=='holiday'||r.leave_date!==args.p_date);
+      }
+      return {data:1};
+    };
     window.calendarClient=client;
     window.printFixture = admin => GP_SHIFT_HISTORY.print({client,user:people[0],admin,
       start:'2026-12-21',end:'2026-12-27'});
@@ -125,20 +141,20 @@ async function checkWeeklyPrint(page) {
   }
   const admin=await open(true);
   const totals=(popup,label)=>popup.getByRole('table',{name:label,exact:true}).locator('td').allTextContents();
-  assert.deepEqual(await totals(admin,'Employee totals for Sam Green'),['32.00','2.00','4.00','2.00','38.00','40.00']);
-  assert.deepEqual(await totals(admin,'Employee totals for Scheduled Employee'),['0.00','0.00','0.00','8.00','0.00','8.00']);
-  assert.deepEqual(await totals(admin,'Weekly totals'),['32.00','2.00','4.00','10.00','38.00','48.00']);
+  assert.deepEqual(await totals(admin,'Employee totals for Sam Green'),['32.00','2.00','4.00','8.00','2.00','46.00','48.00']);
+  assert.deepEqual(await totals(admin,'Employee totals for Scheduled Employee'),['0.00','0.00','0.00','0.00','8.00','0.00','8.00']);
+  assert.deepEqual(await totals(admin,'Weekly totals'),['32.00','2.00','4.00','8.00','10.00','46.00','56.00']);
   assert.equal(await admin.getByText('Dec 28, 2026',{exact:true}).count(),0);
   await admin.getByLabel('Approved time off',{exact:true}).selectOption('inline');
   const stream=admin.getByRole('table',{name:'Shifts and time off for Sam Green'});
   assert.deepEqual(await stream.locator('tbody tr td:nth-child(2)').allTextContents(),
-    ['Worked shift','Worked shift','Worked shift','Worked shift','Paid sick leave','Paid vacation','Unpaid leave']);
-  assert.deepEqual(await totals(admin,'Weekly totals'),['32.00','2.00','4.00','10.00','38.00','48.00']);
+    ['Worked shift','Worked shift','Worked shift','Worked shift','Paid sick leave','Paid vacation','Holiday','Unpaid leave']);
+  assert.deepEqual(await totals(admin,'Weekly totals'),['32.00','2.00','4.00','8.00','10.00','46.00','56.00']);
   await admin.getByLabel('Organization name').fill('Glass Associates');
   await admin.getByLabel('Group report by').selectOption('department');
   await admin.getByLabel('Employee department').selectOption('Shop');
   await admin.getByLabel('Hour format').selectOption('minutes');
-  assert.deepEqual(await totals(admin,'Shop totals'),['32:00','2:00','4:00','2:00','38:00','40:00']);
+  assert.deepEqual(await totals(admin,'Shop totals'),['32:00','2:00','4:00','8:00','2:00','46:00','48:00']);
   assert.deepEqual(await totals(admin,'Weekly totals'),await totals(admin,'Shop totals'));
   assert.equal(await admin.getByText('Scheduled Employee').count(),0);
   await admin.getByRole('heading',{name:'Glass Associates | Weekly Time Report'}).waitFor();
@@ -154,7 +170,7 @@ async function checkWeeklyPrint(page) {
   assert.equal(await notes.nth(2).locator('p').textContent(),'Gate code changed | call dispatch.\nUse <side door>.');
   assert.equal(await stream.getByText(/not_required|Employee clock-out|Location \/ review notes/).count(),0);
   await admin.getByLabel('Report detail').selectOption('summary');
-  assert.deepEqual(await totals(admin,'Employee totals for Shop'),['Sam Green','32:00','2:00','4:00','2:00','38:00','40:00']);
+  assert.deepEqual(await totals(admin,'Employee totals for Shop'),['Sam Green','32:00','2:00','4:00','8:00','2:00','46:00','48:00']);
   assert.equal(await admin.getByLabel('Approved time off',{exact:true}).isDisabled(),true);
   await admin.getByLabel('Report detail').selectOption('review');
   assert.equal(await admin.locator('main h2').first().textContent(),'Weekly totals');
@@ -168,7 +184,7 @@ async function checkWeeklyPrint(page) {
   assert.equal(await repeat.getByLabel('Organization name').inputValue(),'Glass Associates');
   await repeat.close();
   const employee=await open(false);
-  assert.deepEqual(await totals(employee,'Employee totals for Sam Green'),['32.00','2.00','4.00','2.00','38.00','40.00']);
+  assert.deepEqual(await totals(employee,'Employee totals for Sam Green'),['32.00','2.00','4.00','8.00','2.00','46.00','48.00']);
   assert.equal(await employee.getByText('Scheduled Employee').count(),0);
   assert.equal(await employee.getByLabel('Employee department').count(),0);
   await employee.close();
@@ -196,12 +212,19 @@ async function checkCalendar(page){
   await modal.getByLabel('Calendar month').fill('2026-12');
   await modal.getByRole('button',{name:'Friday, December 25, 2026, 1 with approved time off'}).click();
   const detail=modal.locator('[data-cal="detail"]');
-  await detail.getByText('Sam Green').waitFor();
+  await detail.getByText('Sam Green',{exact:true}).waitFor();
   assert.match(await detail.innerText(),/Vacation · 4 h/);
   assert.match(await detail.innerText(),/Sick leave · 2 h/);
   assert.doesNotMatch(await detail.innerText(),/Unpaid leave/);
   await detail.getByText('No approved time off (1)').click();
-  await detail.getByText('Scheduled Employee').waitFor();
+  await detail.getByText('Scheduled Employee',{exact:true}).waitFor();
+  await detail.getByText('1 eligible · 8 paid hours each after three months of service.').waitFor();
+  await detail.getByRole('button',{name:'Set as holiday'}).click();
+  await detail.getByText('Holiday · 8 h',{exact:false}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>lastHoliday),{p_date:'2026-12-25',p_enabled:true});
+  await detail.getByRole('button',{name:'Remove holiday'}).click();
+  await detail.getByRole('button',{name:'Set as holiday'}).waitFor();
+  await detail.getByText('Vacation · 4 h',{exact:false}).waitFor();
   await page.setViewportSize({width:390,height:760});
   assert.ok(await modal.evaluate(node=>node.scrollWidth<=node.clientWidth));
   await modal.getByRole('button',{name:'Next month'}).click();
